@@ -2,7 +2,7 @@
 name: redis
 description: >
   Redis best practices for the Node.js node-redis (npm `redis`) client v5.x,
-  Redis server 7.4, connect-redis 9.x session storage, caching patterns,
+  Redis server 7.4, connect-redis 10.x session storage, caching patterns,
   pub/sub, transactions, and data structure design. Use this skill for
   Node.js/TypeScript Redis work: connecting, commands, key design,
   TTL/expiration strategy, pipelining, pub/sub, Lua scripting,
@@ -28,7 +28,7 @@ description: >
 > **Version targets for this skill — update this block when you upgrade:**
 > - Redis server: **7.4** (`docker.io/redis:7.4-alpine`)
 > - `redis` npm client (node-redis): **5.12.1**
-> - `connect-redis`: **9.0.0**
+> - `connect-redis`: **10.0.0** (requires Node >=22; peer `redis >=5`)
 >
 > All code examples in this skill are written against these exact versions.
 > Forward-looking notes about node-redis v6 and Redis server 8.x are marked
@@ -409,7 +409,7 @@ legacyClient.set('key', 'value', (err, reply) => {
 
 ---
 
-## connect-redis 9.x — Express Session Storage
+## connect-redis 10.x — Express Session Storage
 
 ```ts
 import session from 'express-session';
@@ -570,22 +570,53 @@ await client.hPersist('user:1', ['sessionToken']); // remove field-level TTL
 ## Forward-Looking: node-redis v6 (Not Yet Adopted)
 
 > **Do not use these patterns yet** — informational only, for future migration
-> planning when you're ready to test against v6.
+> planning. v6 is already released (6.0.0 shipped May 2026); "not adopted" means
+> not adopted *here*, not "not available".
 
-- **RESP3 becomes the default protocol** (currently opt-in via `RESP: 3`) —
-  this is the single biggest behavior change; test Pub/Sub and type mapping
-  carefully since RESP3 delivery mechanics differ from RESP2
-- **Node.js minimum version bumped** — verify your runtime meets the new
-  floor before upgrading
-- **Broader Redis 8.8 command coverage** — new array commands, `INCREX`/
-  `INCREXBYFLOAT`, `ZINTER`/`ZUNION` `COUNT` aggregator, `XNACK`,
-  `CLIENT UNBLOCK`
-- **Sentinel & cluster pub/sub reliability fixes** for failover-moved
-  connections and sharded topology recovery
-- **First-class OpenTelemetry support** — metrics and Node.js
-  `diagnostics_channel` integration, initialize before creating clients
-- A v5 → v6 migration guide exists in the node-redis repo — read it in full
-  before upgrading, don't rely solely on this summary
+**Where to look first (read these in full before upgrading):**
+
+- Migration guide: `docs/v5-to-v6.md` in the node-redis repo
+  (`https://github.com/redis/node-redis/blob/redis@6.0.0/docs/v5-to-v6.md`)
+- Release notes: `https://github.com/redis/node-redis/releases` — the
+  `redis@6.0.0` entry has the "Breaking Changes" list; later 6.x entries
+  (6.1, 6.2, 6.3) add features and fixes, check them for anything touching
+  the commands you use
+- Supported server versions: `SUPPORTED_REDIS_VERSIONS.md` in the repo root —
+  confirm Redis 7.4 is still supported before upgrading the client
+- Compatibility of companion packages is **not** covered by node-redis docs:
+  check `connect-redis` (peer `redis >=5`, so it accepts v6) and
+  `@socket.io/redis-adapter` (see below)
+
+**Breaking changes in v6.0.0:**
+
+- **RESP3 becomes the default protocol** (v5: RESP2 unless `RESP: 3`).
+  Pin the old behavior with `createClient({ RESP: 2 })` (also for pools,
+  cluster, sentinel). Pub/Sub delivery and some reply shapes change.
+- **`commandOptions.timeout` now defaults to 5000 ms** (v5: no timeout).
+  Opt out with `commandOptions: { timeout: undefined }`.
+- **`socket.keepAliveInitialDelay` goes 5000 → 30000 ms.**
+- **`maintNotifications` default follows RESP:** `"auto"` on RESP3,
+  `"disabled"` on RESP2. Set `"disabled"` explicitly to keep v5 behavior on RESP3.
+- **Node.js >= 20** required.
+- RESP3-only reply normalization (`XREAD`, `XREADGROUP`, search, time-series),
+  plain-object instead of null-prototype replies, and `legacy()` callback mode
+  switching to RESP3 shapes.
+- `unstableResp3`/`unstableResp3Modules` options removed.
+
+**Safest upgrade path:** upgrade with `RESP: 2` pinned (and the timeout and
+keep-alive opt-outs if you want zero behavior change), verify, then try RESP3
+as a separate step.
+
+**Verify against a real Redis, not mocks:** unit tests that `jest.mock('redis')`
+can't catch protocol or timeout changes. Exercise session login/logout, any
+`eval`/lock paths, and cross-instance Socket.IO broadcast through
+`@socket.io/redis-adapter` — the adapter's own CI runs against node-redis 5.x,
+so v6 support is unconfirmed by its maintainers.
+
+Other v6 additions (not relevant to a single-node 7.4 setup): Redis 8.8
+commands (`INCREX`, `XNACK`, array commands, `CLIENT UNBLOCK`),
+sentinel/cluster pub/sub fixes, OpenTelemetry metrics and
+`diagnostics_channel`.
 
 ---
 
@@ -656,4 +687,4 @@ Load these when the task goes deeper than the summaries above:
 > Socket.IO's Redis adapter (`@socket.io/redis-adapter`): see the **socket.io**
 > skill, not this one.
 
-*Last Updated: 2026-08-27*
+*Last Updated: 2026-10-17*

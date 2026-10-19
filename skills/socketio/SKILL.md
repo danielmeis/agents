@@ -640,6 +640,12 @@ io.on('connection', (socket) => {
 Required the moment you run more than one Node.js process/instance — without
 it, a diner connected to server A never receives events emitted from server B.
 
+> **Upgrading `redis` (node-redis) to v6:** `@socket.io/redis-adapter` 8.3.0
+> (latest, Mar 2024) is tested upstream against node-redis 5.x only, and v6
+> switches to RESP3 by default, which changes Pub/Sub delivery. Pin
+> `RESP: 2` on the client first and verify a cross-instance broadcast before
+> trusting it. See the redis skill's node-redis v6 section.
+
 ```ts
 import { Server } from 'socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
