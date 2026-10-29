@@ -1,5 +1,7 @@
 # Copilot Coding Agent Onboarding Instructions
 
+**FIRST ACTION:** Say “Loading Copilot Guidelines for this workspace.” Then, if this file's full text is not already in context, read it in full before doing anything else.
+
 **Scope:** These instructions apply to all projects in this workspace. See project-specific sections for details. Workspace-wide practices are listed first, followed by details for individual projects.
 
 ## Workspace-Wide Practices
@@ -282,4 +284,4 @@ Load a project skill at the start of a session (e.g., `/myprojectskill`). Projec
 ---
 
 *Last Updated: 2026-10-28*
-*Version: 3.4.0*
+*Version: 3.4.1*
