@@ -29,6 +29,8 @@ agents/
 ├── skills/                            # Shared skills — synced across machines via git
 │   ├── _template/
 │   │   └── SKILL-template.md          # Starter template for new skills
+│   ├── grill-me/
+│   │   └── SKILL.md
 │   ├── mariadb/
 │   │   └── SKILL.md
 │   ├── nextjs/
@@ -191,4 +193,4 @@ The `agents` repo is identical on every machine. Only `local/` content differs:
 /ticket-writing    ← write a ticket as Project Manager, Product Owner, or QA
 /release-notes     ← format GitHub release notes
 ```
-*Last Updated: 2026-08-26*
+*Last Updated: 2026-10-28*

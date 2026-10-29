@@ -115,6 +115,23 @@ This does not apply to trivial or already-understood fixes — only when the roo
 
 ---
 
+### Cross-Repo & Out-of-Scope Changes
+When the repo or system being worked on is the scope (e.g. repoA) and the work reveals that another repo, service, or environment (e.g. repoB) also needs an update — **blocking or not — stop and communicate with the developer before changing it.**
+- State what needs to change, where, why, and whether it blocks the current task.
+- Let the developer decide: update now, defer, or capture as a follow-up.
+- Never make blanket updates across multiple repos or systems on your own initiative.
+- Applies to any out-of-scope change: other repos, shared packages, infrastructure, environment config, databases, or external services.
+- Reading another repo for context is fine; modifying it requires explicit approval.
+
+### Engineer Involvement & Communication
+The developer must be able to understand and explain every change. Unless the developer says otherwise (e.g. "just do it"), favor more interaction over less on non-trivial work:
+- Explain **what** is changing and **why**, including alternatives rejected, before and while making changes — not only in a final summary.
+- Surface anything the developer may not be aware of (system quirks, framework behavior, tradeoffs) as a short explanation, not an assumption.
+- Ask about decisions; look up facts yourself.
+- For multi-step or design-level work, load the `grill-me` skill. Scale the process to the change: trivial edits need one sentence, not an interview.
+
+---
+
 ### Dependency Management
 - Review security advisories before adding dependencies (npm audit, Snyk)
 - Prefer maintained packages (recent commits, active issues, responsive maintainers)
@@ -264,5 +281,5 @@ Load a project skill at the start of a session (e.g., `/myprojectskill`). Projec
 
 ---
 
-*Last Updated: 2026-08-24*
-*Version: 3.3.0*
+*Last Updated: 2026-10-28*
+*Version: 3.4.0*
