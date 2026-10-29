@@ -51,6 +51,8 @@ Map the work as a **design tree**: every decision branches into the decisions th
 
 - The **frontier** is every decision whose prerequisites are already settled — questions you can ask now without guessing answers you haven't heard.
 - Ask the **whole frontier in one round**. Number each question and give a recommended answer. Then **stop and wait** for answers.
+- Add clear context for each question, including why it matters and any assumptions it relies on.
+- Your recommendation should be clear, concise, and actionable, providing a specific course of action rather than a vague suggestion.
 - Word each question so "yes" accepts your recommendation.
 - Answers reshape the tree. Recompute the frontier and ask the next round. A question that depends on another still-open question belongs to a later round.
 - When the choice is a fixed set of options, use the structured question tool if available; otherwise use the format below.
