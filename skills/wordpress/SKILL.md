@@ -20,6 +20,8 @@ disable-model-invocation: true
 # WordPress 7.0+ Best Practices
 
 > Scope: WordPress 7.0.2+ (current as of July 2026), PHP 8.3+, MariaDB 10.11+.
+> All of our WordPress systems run PHP 8.3+ — write for 8.3 as the floor, with no
+> 7.x/8.0-8.2 compatibility shims.
 > The WP2Shell exploit (CVE-2026-60137 + CVE-2026-63030) was actively exploited
 > in the wild as of July 2026 — see the Security section for mandatory guidance.
 
@@ -27,7 +29,8 @@ disable-model-invocation: true
 
 ## What's New in WordPress 7.0 (Developer Summary)
 
-- **PHP minimum**: 7.4 (end-of-life — run PHP 8.3+; 7.4 will be dropped soon)
+- **PHP minimum**: core still declares 7.4 (end-of-life); our systems all run PHP 8.3+,
+  so that is our baseline regardless of what core permits
 - **PHP-only block registration**: build blocks with zero JavaScript/build pipeline
 - **DataViews**: React-based replacement for `WP_List_Table` on core admin screens;
   plugins that hook into legacy list tables via PHP filters need updates
@@ -51,7 +54,17 @@ disable-model-invocation: true
 
 - `declare(strict_types=1);` at the top of every PHP file
 - PHP 8.3+ features: typed class constants, `#[\Override]`, readonly classes,
-  readonly properties, named arguments, enums, fibers
+  readonly properties, named arguments, enums, fibers, `json_validate()`,
+  first-class callable syntax (`$this->method(...)`), `never` return type
+- Do not add polyfills or version guards for PHP < 8.3 (`function_exists( 'str_contains' )`,
+  `version_compare( PHP_VERSION, ... )`, `symfony/polyfill-*`) — they are dead code here
+- Declare no dynamic properties (deprecated in 8.2): declare every property on the class,
+  or mark it `#[\AllowDynamicProperties]` only when extending a legacy class that needs it
+- Plugin/theme headers for internal code: `Requires PHP: 8.3`; `composer.json` `"php": ">=8.3"`;
+  PHPCS `testVersion` = `8.3-`. Keep public/wordpress.org-distributed code on a lower floor
+  if users outside our systems must run it
+- Core and many plugins still pass `null` to string functions, which raises 8.1+ deprecation
+  notices — fix in our own code with explicit casts or `?? ''`; do not silence with `@`
 - Lowercase with hyphens for directories: `wp-content/plugins/my-plugin/`
 - **Never modify core WordPress files**
 - Use hooks (`add_action`, `add_filter`) for all extension — never monkey-patch
@@ -671,4 +684,4 @@ Load these when the task goes deeper than the summaries above:
 > For MariaDB-level work (index DDL, `mariadb.cnf`, replication, backups),
 > use the **mariadb** skill instead.
 
-*Last Updated: 2026-08-26*
+*Last Updated: 2026-11-09*

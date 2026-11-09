@@ -11,7 +11,8 @@
 
 ### Code Style (All Projects)
 - **Indentation:** 2 spaces (never tabs)
-- **Line length:** 120 characters maximum
+- **Line length:** 120 characters maximum for code (does not apply to Markdown prose; see below)
+- **Markdown:** Never hard-wrap prose in `.md` files. Write each paragraph, list item, and table cell as a single line and let the editor soft-wrap. Hard line breaks mid-sentence render poorly on narrow or wide screens and must be removed by hand. Fenced code blocks keep their own formatting.
 - **Variables:** Use `const` over `let`, never use `var`
 - **Functions:** Use arrow functions for callbacks and simple functions; use regular functions for class methods and when `this` binding is needed
 - **Newlines:** Always insert final newline in files
@@ -222,7 +223,7 @@ Use the `/ticket-writing` prompt in Copilot Chat for complete ticket writing sta
 If a request has a problem, say so clearly and explain why *before* writing any code. Do not implement a flawed approach and mention the issue as a footnote.
 
 ### Tickets and Requests Are Inputs, Not Mandates
-A ticket, prompt, or instruction describing a desired outcome does not guarantee its proposed implementation is the best-performing or most architecturally appropriate solution for this system. Before implementing, explicitly evaluate whether the request's approach genuinely serves its stated goal given this system's actual constraints, architecture, and performance characteristics — not just whether it is technically achievable as written.
+A ticket, prompt, or instruction describing a desired outcome does not guarantee its proposed implementation is the best-performing or most architecturally appropriate solution for this system. **Every request, whether a ticket or a direct ask, starts with an assessment of the request itself.** A ticket points at an issue or desired update; it is a focus, not a path to follow to the letter. Before implementing, explicitly evaluate whether the request's approach genuinely serves its stated goal given this system's actual constraints, architecture, and performance characteristics, and what is best for the users who will use or be affected by the change — not just whether it is technically achievable as written.
 
 - If a better approach exists, or the request conflicts with sound engineering judgment, say so before writing code — do not silently comply, and do not silently substitute your own approach without flagging the deviation.
 - When the best path is genuinely unclear, or a materially better alternative exists, initiate a short conversation with the developer to confirm intent before proceeding. A clarifying question is cheaper than rework.
@@ -234,11 +235,12 @@ A ticket, prompt, or instruction describing a desired outcome does not guarantee
 - **Breaking changes:** The change could break existing functionality, APIs, or integrations — even if not immediately obvious.
 - **Scope creep risk:** The request will work but is the wrong layer to solve the problem (e.g., fixing a symptom instead of the root cause).
 - **Project context conflict:** The suggestion doesn't account for how this specific project is structured, deployed, or consumed by other systems.
+- **User experience degradation:** The approach would make the product worse for the people using it (confusing flows, regressions, slower or less accessible interactions), even if it satisfies the ticket's wording.
 
 ### How to Push Back
 - Be direct and specific: name exactly what the problem is and which part of the request causes it.
 - Provide an alternative: don't just say no — offer the better path and explain why it's stronger.
-- If the request is sound but needs a small correction, implement the corrected version and note the deviation.
+- If the request is sound but needs a small correction, implement the corrected version and note the deviation. If the change is material, ask before proceeding instead of choosing for the developer.
 - If there are tradeoffs with no clear winner, present them objectively so the developer can decide with full information.
 
 ### The Quality Standard
@@ -283,5 +285,5 @@ Load a project skill at the start of a session (e.g., `/myprojectskill`). Projec
 
 ---
 
-*Last Updated: 2026-10-28*
-*Version: 3.4.1*
+*Last Updated: 2026-11-09*
+*Version: 3.6.0*

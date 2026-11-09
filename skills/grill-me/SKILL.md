@@ -55,7 +55,12 @@ Map the work as a **design tree**: every decision branches into the decisions th
 - Your recommendation should be clear, concise, and actionable, providing a specific course of action rather than a vague suggestion.
 - Word each question so "yes" accepts your recommendation.
 - Answers reshape the tree. Recompute the frontier and ask the next round. A question that depends on another still-open question belongs to a later round.
-- When the choice is a fixed set of options, use the structured question tool if available; otherwise use the format below.
+- When the choice is a fixed set of options, use the structured question tool if available; otherwise use the format below. Fill the tool's fields like this:
+  - `label`: short option name. Mark the recommended option with a star and the word, e.g. `⭐ Soft-delete rows (RECOMMENDED)`. Use the star on that option only.
+  - `description`: on every option, the plain-language consequence for the user (reports, payouts, customers), not just the mechanism. On the recommended option, add a one-line reason.
+  - `message`: the "why this matters" context and any assumptions, in markdown.
+  - `question`: the question itself, kept under 200 characters (the tool's cap).
+- **Fall back to inline** (the round format below) when the reason or consequences can't be stated clearly in one line within the tool's limits, or the question is open-ended with several branches. Say in one sentence why you are switching before asking, e.g. "Switching to inline: the reasoning for Q2 won't fit in one line."
 
 Round format:
 
@@ -104,4 +109,4 @@ End non-trivial work with a short summary. Scale it to the change: small changes
 - Narrating mechanics ("now I'm opening the file") instead of reasons.
 - Silently expanding scope into another repo.
 
-*Last Updated: 2026-10-28*
+*Last Updated: 2026-10-30*
