@@ -39,6 +39,9 @@ disable-model-invocation: optional true/false  # default: false; true = manual /
     model would otherwise get wrong (worth auto-loading), or common
     knowledge it already has (candidate for `disable-model-invocation:
     true`, or no skill at all)?
+  - The `user-invocable` and `disable-model-invocation` values above are
+    placeholders, not valid YAML booleans. Set each to `true`/`false`, or
+    delete the line to keep the default.
 -->
 
 # Skill Title
