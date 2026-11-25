@@ -1,348 +1,164 @@
-# WordPress + MariaDB 10.11: Deep Reference
+# WordPress Database Work
 
-> Load this file when the user's task is specifically about WordPress database
-> performance, optimization, or schema work at scale.
-
----
-
-## Core Table Overview
-
-WordPress uses 12 default tables. The chronic troublemakers at scale:
-
-| Table | Problem | Impact |
-|-------|---------|--------|
-| `wp_posts` | Stores revisions, attachments, CPTs alongside posts | Grows unbounded without `WP_POST_REVISIONS` limit |
-| `wp_postmeta` | EAV schema — one row per metadata key/value | 1M posts = potentially 10M+ rows |
-| `wp_options` | All autoloaded options fire on every request | Single bloated row can stall every page |
-| `wp_comments` | Spam accumulates even when marked spam | Full table scans on unindexed sorts |
-| `wp_usermeta` | Plugin data piles up per user | Similar EAV problems as postmeta |
+> Load this file for WordPress database performance, cleanup, or schema questions on 10.11 or 12.3. The advice applies to WordPress 6.9 and 7+ unless noted. Measure first, change one thing at a time, and always on a staging copy before production.
 
 ---
 
-## Step 1: Diagnose Before Touching Anything
+## Where the weight is
+
+| Table | Typical problem |
+|---|---|
+| `wp_posts` | Revisions, auto-drafts, attachments and CPTs share one table |
+| `wp_postmeta` | One row per key and value, so millions of posts can mean tens of millions of rows |
+| `wp_options` | Autoloaded rows are read on every request |
+| `wp_comments`, `wp_commentmeta` | Spam and orphans pile up |
+| `wp_usermeta` | Plugin data per user, same EAV pattern as postmeta |
+
+On large sites the biggest wins are, in order: an object cache, a correctly sized `innodb_buffer_pool_size`, autoload hygiene, then targeted indexes backed by evidence. Removing data is the last step and needs a backup.
+
+---
+
+## Step 0: Collation and charset audit
+
+Run the checks in `references/versions-and-upgrade.md` ("Collation mismatch"). Plugin tables with a different collation than core cause "Illegal mix of collations" and are cheap to fix. Fix them before any other tuning, and pin `character_set_server` and `collation_server` so it does not recur.
+
+---
+
+## Step 1: Diagnose before touching anything
 
 ```sql
--- Table sizes and row counts for all WP tables
-SELECT TABLE_NAME,
-       ENGINE,
-       TABLE_COLLATION,
-       FORMAT(TABLE_ROWS, 0)                              AS approx_rows,
-       ROUND(DATA_LENGTH / 1024 / 1024, 2)               AS data_mb,
-       ROUND(INDEX_LENGTH / 1024 / 1024, 2)              AS index_mb,
-       ROUND(DATA_FREE / 1024 / 1024, 2)                 AS fragmented_mb
+-- Table sizes, engine, collation
+SELECT TABLE_NAME, ENGINE, TABLE_COLLATION, ROW_FORMAT,
+       FORMAT(TABLE_ROWS, 0) AS approx_rows,
+       ROUND(DATA_LENGTH / 1024 / 1024, 2) AS data_mb,
+       ROUND(INDEX_LENGTH / 1024 / 1024, 2) AS index_mb,
+       ROUND(DATA_FREE / 1024 / 1024, 2) AS free_mb
 FROM information_schema.TABLES
-WHERE TABLE_SCHEMA = DATABASE()
-  AND TABLE_NAME LIKE 'wp_%'
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'wp\_%'
 ORDER BY (DATA_LENGTH + INDEX_LENGTH) DESC;
 
--- Total autoloaded payload (target: < 800 KB)
-SELECT ROUND(SUM(LENGTH(option_value)) / 1024, 2) AS total_autoload_kb,
-       COUNT(*)                                     AS autoload_count
+-- Autoloaded payload (target well under 1 MB; see the note on autoload values)
+SELECT ROUND(SUM(LENGTH(option_value)) / 1024, 2) AS autoload_kb, COUNT(*) AS autoload_rows
 FROM wp_options
-WHERE autoload = 'yes';
+WHERE autoload IN ('yes', 'on', 'auto', 'auto-on');
 
--- Top 20 autoloaded offenders
-SELECT option_name,
-       autoload,
-       ROUND(LENGTH(option_value) / 1024, 2) AS size_kb
+-- Top autoloaded offenders
+SELECT option_name, autoload, ROUND(LENGTH(option_value) / 1024, 2) AS size_kb
 FROM wp_options
-WHERE autoload = 'yes'
+WHERE autoload IN ('yes', 'on', 'auto', 'auto-on')
 ORDER BY LENGTH(option_value) DESC
 LIMIT 20;
 
--- How many orphaned postmeta rows exist?
+-- Orphaned postmeta
 SELECT COUNT(*) AS orphan_postmeta
-FROM wp_postmeta pm
-LEFT JOIN wp_posts p ON pm.post_id = p.ID
+FROM wp_postmeta pm LEFT JOIN wp_posts p ON pm.post_id = p.ID
 WHERE p.ID IS NULL;
 
--- Engine check — all core tables should be InnoDB
-SELECT TABLE_NAME, ENGINE
-FROM information_schema.TABLES
-WHERE TABLE_SCHEMA = DATABASE()
-  AND TABLE_NAME IN ('wp_posts','wp_postmeta','wp_options',
-                     'wp_comments','wp_commentmeta','wp_usermeta',
-                     'wp_users','wp_terms','wp_termmeta',
-                     'wp_term_relationships','wp_term_taxonomy',
-                     'wp_links')
-ORDER BY TABLE_NAME;
+-- Biggest meta keys (plugin bloat)
+SELECT meta_key, COUNT(*) AS row_count, ROUND(SUM(LENGTH(meta_value)) / 1024, 2) AS total_kb
+FROM wp_postmeta GROUP BY meta_key ORDER BY total_kb DESC LIMIT 20;
 ```
+
+- **Autoload values.** WordPress 6.6 extended `autoload` beyond `yes` and `no` (`on`, `off`, `auto`, `auto-on`, `auto-off`). The values that load on every request are `yes`, `on`, `auto` and `auto-on`. Queries that only check `'yes'` undercount, so confirm the set in your WordPress version.
+- `TABLE_ROWS` is an estimate on InnoDB. Use `COUNT(*)` when you need an exact figure, and not on a table of tens of millions of rows during peak traffic.
 
 ---
 
-## Step 2: Add Critical Indexes
+## Step 2: Indexes (only with evidence)
 
-Always test on a staging clone first. Run during off-peak hours.
-MariaDB 10.3+ `ALGORITHM=INPLACE, LOCK=NONE` is truly online.
+Core already ships most of the useful indexes. Verify on your install with `SHOW INDEX FROM <table>` before adding anything:
 
-```sql
--- wp_posts
-ALTER TABLE wp_posts
-    ADD INDEX IF NOT EXISTS idx_type_status_date  (post_type, post_status, post_date),
-    ADD INDEX IF NOT EXISTS idx_author_status      (post_author, post_status),
-    ADD INDEX IF NOT EXISTS idx_parent_type        (post_parent, post_type),
-    ALGORITHM=INPLACE, LOCK=NONE;
+| Table | Core indexes to expect |
+|---|---|
+| `wp_posts` | `post_name`, `type_status_date (post_type, post_status, post_date, ID)`, `post_parent`, `post_author`, `type_status_author` |
+| `wp_postmeta` | `post_id`, `meta_key` |
+| `wp_comments` | `comment_post_ID`, `comment_approved_date_gmt`, `comment_date_gmt`, `comment_parent`, `comment_author_email` |
+| `wp_usermeta` | `user_id`, `meta_key` |
+| `wp_options` | `option_name` (unique), `autoload` (WordPress 6.6+) |
 
--- wp_postmeta (the single biggest win on large sites)
--- NOTE: WP core already ships `KEY meta_key (meta_key(191))` and `KEY post_id
--- (post_id)`. Check `SHOW INDEX FROM wp_postmeta` before adding this — it's
--- only worth the extra write overhead if you actually query on meta_value.
-ALTER TABLE wp_postmeta
-    ADD INDEX IF NOT EXISTS idx_meta_key_value (meta_key, meta_value(100)),
-    ALGORITHM=INPLACE, LOCK=NONE;
+Adding a near-duplicate of one of these only slows writes. A single-column index on a low-cardinality column like `autoload` helps little when most rows share a value, so cleaning autoload data matters more than the index.
 
--- wp_options (fixes full-table-scan on every page load)
--- NOTE: WordPress 6.6+ already ships an index on `autoload` and expanded its
--- values beyond yes/no. Run `SHOW INDEX FROM wp_options` first — don't add a
--- duplicate. Also, a single-column index on a 2-3 value column has low
--- cardinality; the optimizer may still choose a full table scan over it when
--- most rows are autoload='yes'. Cleaning up autoload bloat (Step 3) matters
--- more than the index itself.
-ALTER TABLE wp_options
-    ADD INDEX IF NOT EXISTS idx_autoload (autoload),
-    ALGORITHM=INPLACE, LOCK=NONE;
+Add an index only when a real slow query shows it is needed:
 
--- wp_comments
-ALTER TABLE wp_comments
-    ADD INDEX IF NOT EXISTS idx_post_approved (comment_post_ID, comment_approved),
-    ADD INDEX IF NOT EXISTS idx_approved_date  (comment_approved, comment_date_gmt),
-    ALGORITHM=INPLACE, LOCK=NONE;
+1. Capture the query from the slow log and run `ANALYZE FORMAT=JSON` on it.
+2. Design the index for that query (equality columns first, range last, then `ORDER BY` columns).
+3. Add it online on staging, and state the algorithm so the statement fails rather than locks: `ALTER TABLE ... ADD INDEX ..., ALGORITHM=INPLACE, LOCK=NONE;`.
+4. Re-run the plan and compare. Check the docs for IGNORED indexes (10.6+) as a safe way to test an index removal.
 
--- wp_usermeta
-ALTER TABLE wp_usermeta
-    ADD INDEX IF NOT EXISTS idx_meta_key_value (meta_key, meta_value(100)),
-    ALGORITHM=INPLACE, LOCK=NONE;
-
--- Full-text on posts (enables MATCH/AGAINST instead of LIKE '%...%')
-ALTER TABLE wp_posts
-    ADD FULLTEXT INDEX IF NOT EXISTS ft_post_search (post_title, post_content, post_excerpt);
-```
+Do not add custom columns to core `wp_*` tables. Core updates and `dbDelta()` assume the stock schema. Store custom data in `postmeta`, `usermeta` or `options`, or in your own table. Fulltext indexes on `wp_posts` are not used by WordPress search, so add one only for custom queries that use `MATCH ... AGAINST`.
 
 ---
 
-## Step 3: Clean Autoloaded Options
+## Step 3: Autoload and transient cleanup
 
-```sql
--- Safe: remove expired transients
-DELETE FROM wp_options
-WHERE option_name LIKE '_transient_timeout_%'
-  AND option_value < UNIX_TIMESTAMP();
-
--- Clean up orphaned transient values (the timeout row was already deleted)
-DELETE o FROM wp_options o
-LEFT JOIN wp_options t
-    ON t.option_name = REPLACE(o.option_name, '_transient_', '_transient_timeout_')
-WHERE o.option_name LIKE '_transient_%'
-  AND NOT o.option_name LIKE '_transient_timeout_%'
-  AND t.option_name IS NULL;
-
--- Same for site transients (multisite)
-DELETE FROM wp_options
-WHERE option_name LIKE '_site_transient_timeout_%'
-  AND option_value < UNIX_TIMESTAMP();
-
--- Disable autoload on known-safe large values
--- Research each option_name before running!
-UPDATE wp_options
-SET autoload = 'no'
-WHERE option_name IN (
-    'rewrite_rules',          -- rebuilds on demand; safe to disable autoload
-    'widget_block',           -- only needed on pages that display widgets
-    'akismet_alert_data'      -- example plugin data
-)
-AND autoload = 'yes';
-```
+- Delete expired transients with WP-CLI: `wp transient delete --expired`. It removes the value and the timeout row together and handles site transients. Raw SQL on the timeout rows alone leaves the value rows behind.
+- With an object cache in place, transients are not stored in `wp_options` at all, so a large transient population means the cache is not active.
+- Turn autoload off for a large option only after you know which plugin reads it and when. Research each `option_name` first: `wp option autoload set <name> no` (check availability in your WP-CLI version) or `UPDATE wp_options SET autoload = 'no' WHERE option_name = '<name>'`. After a direct SQL update, flush the object cache so the old `alloptions` entry is not served. A wrongly disabled option costs a query per request instead of saving one.
 
 ---
 
-## Step 4: Orphan and Revision Cleanup
+## Step 4: Orphans, revisions, spam (large sites)
 
-**Always back up first. Run in batches during low-traffic windows.**
+Back up first. Run in small batches in a low-traffic window, and watch replica lag and lock waits between batches.
 
 ```sql
--- Delete orphaned postmeta in 10,000-row batches
--- Repeat until "0 rows affected"
--- NOTE: multi-table DELETE (DELETE t1 FROM t1 JOIN t2 ...) does NOT support
--- LIMIT/ORDER BY in MariaDB/MySQL — it's a syntax error. Batch via a subquery
--- against the single target table instead:
+-- Orphaned postmeta in batches; repeat until 0 rows affected.
+-- Multi-table DELETE ... JOIN does not support LIMIT, so batch via a subquery on the single table.
 DELETE FROM wp_postmeta
 WHERE meta_id IN (
-    SELECT meta_id FROM (
-        SELECT pm.meta_id
-        FROM wp_postmeta pm
-        LEFT JOIN wp_posts p ON pm.post_id = p.ID
-        WHERE p.ID IS NULL
-        LIMIT 10000
-    ) AS batch
-);
-
--- Orphaned commentmeta
-DELETE FROM wp_commentmeta
-WHERE meta_id IN (
-    SELECT meta_id FROM (
-        SELECT cm.meta_id
-        FROM wp_commentmeta cm
-        LEFT JOIN wp_comments c ON cm.comment_id = c.comment_ID
-        WHERE c.comment_ID IS NULL
-        LIMIT 10000
-    ) AS batch
-);
-
--- Post revisions older than 90 days (set WP_POST_REVISIONS = 3 in wp-config.php first)
-DELETE FROM wp_posts
-WHERE post_type = 'revision'
-  AND post_date < NOW() - INTERVAL 90 DAY
-LIMIT 5000;
-
--- Spam and trash comments
-DELETE FROM wp_comments
-WHERE (comment_approved = 'spam' OR comment_approved = 'trash')
-  AND comment_date_gmt < NOW() - INTERVAL 30 DAY
-LIMIT 10000;
-
--- Orphaned commentmeta from deleted comments (run after above)
-DELETE FROM wp_commentmeta
-WHERE meta_id IN (
-    SELECT meta_id FROM (
-        SELECT cm.meta_id
-        FROM wp_commentmeta cm
-        LEFT JOIN wp_comments c ON cm.comment_id = c.comment_ID
-        WHERE c.comment_ID IS NULL
-        LIMIT 10000
-    ) AS batch
+  SELECT meta_id FROM (
+    SELECT pm.meta_id
+    FROM wp_postmeta pm LEFT JOIN wp_posts p ON pm.post_id = p.ID
+    WHERE p.ID IS NULL
+    LIMIT 5000
+  ) AS batch
 );
 ```
 
+- Same pattern for `wp_commentmeta` and `wp_term_relationships` orphans.
+- Set `WP_POST_REVISIONS` in `wp-config.php` before deleting old revisions, or they come back.
+- Delete revisions through WordPress where you can (`wp post delete $(wp post list --post_type=revision --format=ids --posts_per_page=1000) --force`, repeated), so related meta and term rows go with them. A raw `DELETE FROM wp_posts` leaves orphans for the next pass.
+- Spam and trashed comments: `wp comment delete $(wp comment list --status=spam --format=ids) --force`, in chunks.
+- On a multi-million-row `wp_postmeta`, a single huge `DELETE` holds locks and balloons the undo log and binlog. Smaller batches with a pause are slower and safer.
+
 ---
 
-## Step 5: Convert MyISAM Tables to InnoDB
+## Step 5: Engine, row format, space
 
 ```sql
--- Generate ALTER statements for any remaining MyISAM tables
-SELECT CONCAT('ALTER TABLE `', TABLE_NAME,
-              '` ENGINE=InnoDB ROW_FORMAT=DYNAMIC;') AS sql_statement
-FROM information_schema.TABLES
-WHERE TABLE_SCHEMA = DATABASE()
-  AND ENGINE = 'MyISAM'
-  AND TABLE_NAME LIKE 'wp_%';
-
--- Run each generated statement during low-traffic window
--- Example:
-ALTER TABLE wp_posts ENGINE=InnoDB ROW_FORMAT=DYNAMIC;
+-- Core tables should be InnoDB; list anything else
+SELECT TABLE_NAME, ENGINE, ROW_FORMAT FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'wp\_%' AND ENGINE <> 'InnoDB';
 ```
+
+- Convert MyISAM tables with `ALTER TABLE <t> ENGINE=InnoDB;`. It is a full rewrite, so plan for table-size free disk and a maintenance window.
+- InnoDB does not shrink files after large deletes. Reclaim space with `OPTIMIZE TABLE` (small tables) or an online rebuild (`ALTER TABLE <t> ENGINE=InnoDB, ALGORITHM=INPLACE, LOCK=NONE;`, which errors instead of locking if your series cannot do it online) only where `DATA_FREE` is large. A rebuild of a table with tens of millions of rows takes a long time and needs temporary space.
+- Run `ANALYZE TABLE` after big changes so the optimizer sees the new statistics.
 
 ---
 
-## Step 6: Reclaim Fragmented Space
-
-After large deletes, InnoDB retains the freed space as internal free pages.
-`OPTIMIZE TABLE` rebuilds the table and reclaims space (locks table briefly).
-For large tables, use `ALTER TABLE` with `ALGORITHM=INPLACE` instead.
-
-```sql
--- After cleanup, reclaim space (causes brief metadata lock)
-OPTIMIZE TABLE wp_options;
-OPTIMIZE TABLE wp_postmeta;   -- may take minutes on 10M+ rows
-
--- Online alternative for large tables (reduced locking)
-ALTER TABLE wp_posts      ENGINE=InnoDB, ALGORITHM=INPLACE, LOCK=NONE;
-ALTER TABLE wp_postmeta   ENGINE=InnoDB, ALGORITHM=INPLACE, LOCK=NONE;
-ALTER TABLE wp_comments   ENGINE=InnoDB, ALGORITHM=INPLACE, LOCK=NONE;
-
--- Update optimizer statistics after major changes
-ANALYZE TABLE wp_posts, wp_postmeta, wp_options, wp_comments,
-             wp_usermeta, wp_term_relationships;
-```
-
----
-
-## Ongoing Maintenance Queries
-
-```sql
--- Monthly: check for new autoload bloat creep
-SELECT ROUND(SUM(LENGTH(option_value)) / 1024, 2) AS autoload_kb
-FROM wp_options WHERE autoload = 'yes';
-
--- Monthly: slow-growing postmeta (spot plugin bloat)
-SELECT meta_key,
-       COUNT(*)                                    AS row_count,
-       ROUND(SUM(LENGTH(meta_value)) / 1024, 2)   AS total_kb
-FROM wp_postmeta
-GROUP BY meta_key
-ORDER BY total_kb DESC
-LIMIT 20;
-
--- Find queries not using indexes (requires slow_query_log AND log_output=TABLE;
--- the recommended config in references/config-and-admin.md uses FILE output,
--- so this table will be empty unless you also set log_output=TABLE, or use
--- mysqldumpslow/pt-query-digest against slow_query_log_file instead)
-SELECT * FROM mysql.slow_log
-WHERE sql_text NOT LIKE '%SLEEP%'
-ORDER BY query_time DESC
-LIMIT 20;
-```
-
----
-
-## wp-config.php Settings That Affect the Database
+## wp-config.php settings that affect the database
 
 ```php
-// Limit post revisions to prevent wp_posts bloat
-define('WP_POST_REVISIONS', 3);
-
-// Disable revisions entirely (not recommended for editorial sites)
-// define('WP_POST_REVISIONS', false);
-
-// Automatically empty trash every 7 days
-define('EMPTY_TRASH_DAYS', 7);
-
-// Use persistent object cache (Redis recommended for 1M+ post sites)
-// Requires Redis server + object-cache.php drop-in (e.g. from Predis or Redis Object Cache plugin)
-define('WP_REDIS_HOST', '127.0.0.1');
-define('WP_REDIS_PORT', 6379);
-define('WP_REDIS_DATABASE', 0);
-define('WP_CACHE', true);
+define( 'WP_POST_REVISIONS', 3 );
+define( 'EMPTY_TRASH_DAYS', 7 );
+define( 'DB_CHARSET', 'utf8mb4' );
+define( 'DB_COLLATE', '' ); // leave empty unless you have verified the effect
 ```
 
----
-
-## Object Caching (Critical at 1M+ Posts)
-
-A persistent object cache (Redis or Memcached) is the highest-impact
-optimization for large WordPress sites — it intercepts `wp_options` autoload
-queries and postmeta lookups before they hit MariaDB at all.
-
-With Redis + the Redis Object Cache plugin:
-- Autoloaded options are fetched once per cache TTL, not per request
-- Repeated `get_post_meta()` calls skip the DB entirely
-- Database connection count drops dramatically under traffic spikes
-
-Configure `innodb_buffer_pool_size` to hold your working set in RAM (index
-data + frequently accessed rows). On a 1M-post site, the `wp_postmeta` index
-alone can be several GB.
+Object cache: install a persistent object cache (Redis or Memcached, with its drop-in) before touching schema. It removes autoload and postmeta traffic before it reaches MariaDB, and it is usually the largest single improvement on big sites.
 
 ---
 
-## WP-CLI Database Commands
+## WP-CLI quick reference
 
 ```bash
-# Check database size
 wp db size --tables
-
-# Run a SQL query
 wp db query "SELECT COUNT(*) FROM wp_posts WHERE post_status = 'publish'"
-
-# Export (single-transaction, compressed)
 wp db export --add-drop-table - | gzip > backup.sql.gz
-
-# Optimize all tables
 wp db optimize
-
-# Find and replace (handles serialized data correctly)
-wp search-replace 'http://old-domain.com' 'https://new-domain.com' --dry-run
-wp search-replace 'http://old-domain.com' 'https://new-domain.com'
-
-# Delete all expired transients
-wp transient delete --expired --all
+wp search-replace 'http://old' 'https://new' --dry-run   # handles serialized data; drop --dry-run to apply
+wp transient delete --expired
 ```
-*Last Updated: 2026-08-03*
+
+*Last Updated: 2026-11-24*
