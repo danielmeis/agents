@@ -1,24 +1,7 @@
 ---
 name: redis
 description: >
-  Redis best practices for the Node.js node-redis (npm `redis`) client v5.x,
-  Redis server 7.4, connect-redis 10.x session storage, caching patterns,
-  pub/sub, transactions, and data structure design. Use this skill for
-  Node.js/TypeScript Redis work: connecting, commands, key design,
-  TTL/expiration strategy, pipelining, pub/sub, Lua scripting,
-  RedisClientPool, and Express session storage via connect-redis. Also load
-  when working in a Node.js project with "redis" or "connect-redis" in
-  package.json even if the user doesn't say "Redis" by name (e.g. "add
-  session storage," "cache this API response," "rate-limit this endpoint").
-  This skill targets the CURRENT versions in use (see Version Targets below)
-  — it deliberately does not assume the newer node-redis v6 client or Redis
-  server 8.x, since those are not yet in production here. Forward-looking
-  notes on v6/8.x are included as clearly marked callouts for future
-  migration planning, not as the default guidance. NOT for PHP Redis usage
-  (phpredis, Predis, WordPress Redis Object Cache plugins — see the
-  wordpress/mariadb skills instead), Python redis-py, or other language
-  clients. @socket.io/redis-adapter is OUT OF SCOPE — that belongs in the
-  socket.io skill, not here.
+  Redis best practices for the Node.js node-redis (npm `redis`) client 6.x, Redis server 8.10+, connect-redis session storage (10.x and 11.x), caching patterns, pub/sub, transactions, rate limiting, locks, and data structure design. Use this skill for Node.js/TypeScript Redis work: connecting, commands, key design, TTL/expiration strategy, pipelining, pub/sub, Lua scripting, RedisClientPool, and Express session storage via connect-redis. Also load when working in a Node.js project with "redis" or "connect-redis" in package.json even if the user doesn't say "Redis" by name (e.g. "add session storage," "cache this API response," "rate-limit this endpoint"). Examples target the versions listed under Version Targets, and any feature newer than the 8.10 baseline is tagged with its minimum version. NOT for PHP Redis usage (phpredis, Predis, WordPress Redis Object Cache plugins — see the wordpress/mariadb skills instead), Python redis-py, or other language clients. @socket.io/redis-adapter is OUT OF SCOPE — that belongs in the socket.io skill, not here.
 ---
 
 **FIRST ACTION:** Say “Loading Redis skill.”
@@ -26,23 +9,19 @@ description: >
 # Redis Best Practices
 
 > **Version targets for this skill — update this block when you upgrade:**
-> - Redis server: **7.4** (`docker.io/redis:7.4-alpine`)
-> - `redis` npm client (node-redis): **5.12.1**
-> - `connect-redis`: **10.0.0** (requires Node >=22; peer `redis >=5`)
+> - Redis server: **8.10+** (`docker.io/redis:8.10-alpine`)
+> - `redis` npm client (node-redis): **6.3+** (6.4.0 is current; requires Node >=20)
+> - `connect-redis`: **10.0.0** (requires Node >=22; peer `redis >=5`). **11.0.0** is ESM-only — see the "connect-redis 10 vs 11" section
 >
-> All code examples in this skill are written against these exact versions.
-> Forward-looking notes about node-redis v6 and Redis server 8.x are marked
-> `> v6+` / `> Redis 8+` — they exist so you know what changes when you
-> eventually upgrade, not because they're safe to use today.
+> Examples are written for these versions. Anything newer than the 8.10 baseline is tagged with its minimum version (for example `8.12+` or `client 6.4+`).
 
 ---
 
 ## Scope Note
 
-`@socket.io/redis-adapter` is intentionally excluded from this skill — Socket.IO's
-Redis adapter usage belongs in a dedicated socket.io skill, since its patterns
-(pub/sub for cross-instance broadcast, adapter setup) are Socket.IO-specific
-rather than general Redis usage.
+`@socket.io/redis-adapter` is intentionally excluded from this skill — Socket.IO's Redis adapter usage belongs in a dedicated socket.io skill, since its patterns (pub/sub for cross-instance broadcast, adapter setup) are Socket.IO-specific rather than general Redis usage.
+
+Libraries built on node-redis (adapters, rate limiters, session stores) can lag behind the client. Check which client versions they support before upgrading, and verify against a real Redis rather than a mocked client — mocks cannot catch protocol, timeout, or reply-shape changes.
 
 ---
 
@@ -57,6 +36,8 @@ rather than general Redis usage.
   storage when the data has structure — Redis's data types exist for a reason
 - Never use `KEYS` in production code — always use `SCAN` (or `scanIterator`)
 - Design keys with a consistent `namespace:entity:id` convention
+- Prefer a single atomic server command (`INCREX`, `SET ... IFEQ`, `DELEX`, `HSETEX`) over a read-modify-write sequence or a separate `EXPIRE` call
+- Never use a shared client for `WATCH` or blocking commands — they need an exclusive connection (see "Pipelining and Transactions")
 
 ---
 
@@ -80,7 +61,7 @@ await client.connect();
 
 // Graceful shutdown
 process.on('SIGTERM', async () => {
-  await client.destroy(); // preferred over .quit() in v5 — closes immediately
+  await client.close(); // waits for in-flight commands; destroy() closes immediately and drops them
 });
 ```
 
@@ -91,22 +72,32 @@ const client = createClient({
     host: 'localhost',
     port: 6379,
     connectTimeout: 5000,
-    reconnectStrategy: (retries) => {
-      if (retries > 10) return new Error('Too many retries, giving up');
-      return Math.min(retries * 100, 3000); // exponential-ish backoff, capped
+    reconnectStrategy: (retries, cause) => {
+      if (retries > 10) return new Error('Too many retries, giving up', { cause });
+      const jitter = Math.floor(Math.random() * 200);
+      return Math.min(2 ** retries * 50, 2000) + jitter; // same shape as the default strategy
     },
   },
   password: process.env.REDIS_PASSWORD,
   database: 0,
+  keyPrefix: 'myapp:', // optional, client 6.1+ — see the notes below
 });
 ```
 
+### Client Defaults to Know (node-redis 6)
+
+- **RESP3 is the default protocol.** Replies decode to richer types (doubles as `number`, hash-like replies as maps or plain objects). Pin `RESP: 2` only when a dependency requires it — client-side caching needs RESP3.
+- **`commandOptions.timeout` defaults to 5000 ms.** Set it to `undefined` (or `0`) to disable, or override one call with `client.withCommandOptions({ timeout: 1000 })`. A command that exceeds it rejects; the connection stays up.
+- **`socket.keepAliveInitialDelay` defaults to 30000 ms.**
+- **The default `reconnectStrategy` is exponential backoff capped at 2000 ms plus 0-200 ms of jitter.** When a custom strategy gives up (returns an `Error` or `false`), the client emits `terminated` before the companion `error` — call `destroy()` before replacing the client.
+- **`maintNotifications` defaults to `"auto"` on RESP3.** It subscribes to Redis Enterprise maintenance push notifications and is harmless on open-source servers; set `"disabled"` to turn it off.
+- **Object replies are plain objects**, not null-prototype objects (`hGetAll`, `xRange`, `configGet`, and others).
+- `client.isReady` is `true` when commands can be sent; `client.isOpen` is `true` while the socket is open (including before the handshake finishes).
+- **`keyPrefix` (client 6.1+)** prepends a prefix to every key the client sends, including inside `multi()` and pipelines. It does not apply to `sendCommand()`, `SCAN`/`KEYS` `MATCH` patterns, or Pub/Sub channels, and returned keys keep the prefix — passing `scanIterator` results back into a prefixed command double-prefixes them.
+
 ### Connection Pooling — `RedisClientPool`
 
-> node-redis v5 extracted pooling into its own dedicated class — this is a
-> real API, not a workaround. In v4, pooling only existed as an "isolation
-> pool" layered on a single main connection; v5's `RedisClientPool` is
-> standalone and doesn't require a main connection at all.
+`RedisClientPool` is a standalone class (it does not need a main connection) that hands each command an available client.
 
 ```ts
 import { createClientPool } from 'redis';
@@ -121,17 +112,17 @@ const pool = await createClientPool({
 await pool.set('key', 'value');
 const value = await pool.get('key');
 
-// Configure pool size
+// Configure pool size: minimum 1, maximum 100, acquireTimeout 3000 ms by default
 const pool2 = await createClientPool(
   { url: process.env.REDIS_URL },
-  { minimum: 5, maximum: 20 }
+  { minimum: 5, maximum: 20, acquireTimeout: 3000 }
 ).connect();
+
+// Graceful shutdown: waits for in-flight and queued tasks, rejects new ones
+await pool2.close();
 ```
 
-Use `RedisClientPool` for high-concurrency API servers where a single
-connection would serialize commands under load. Use a plain `createClient()`
-for simple scripts, workers, or low-concurrency services — pooling adds
-overhead that isn't worth it below a certain request volume.
+A single client already pipelines concurrent commands over one socket, so most services do not need a pool. Use `RedisClientPool` when you need an **exclusive connection** — `WATCH`, blocking commands (`BLPOP`, `BLMOVE`, `XREAD ... BLOCK`), or other connection-scoped state — or to spread very heavy load over several sockets. When every pooled client is busy, a task waits up to `acquireTimeout` and then rejects with `TimeoutError`.
 
 ---
 
@@ -140,8 +131,8 @@ overhead that isn't worth it below a certain request volume.
 ```ts
 // Strings
 await client.set('user:1:name', 'Alice');
-await client.set('user:1:name', 'Alice', { EX: 3600 }); // expire in 1 hour
-await client.setNX('lock:job:42', '1'); // set only if not exists — basic locking primitive
+await client.set('user:1:name', 'Alice', { expiration: { type: 'EX', value: 3600 } }); // expire in 1 hour
+await client.setNX('lock:job:42', '1'); // set only if not exists (not a safe lock on its own — see Distributed Lock)
 const name = await client.get('user:1:name'); // string | null
 await client.del('user:1:name');
 await client.incr('page:views');
@@ -178,7 +169,7 @@ await client.lRange('queue:jobs', 0, -1); // view all without removing
 
 ```ts
 // Set TTL at write time — the most common and safest pattern
-await client.set('session:abc123', JSON.stringify(sessionData), { EX: 1800 });
+await client.set('session:abc123', JSON.stringify(sessionData), { expiration: { type: 'EX', value: 1800 } });
 
 // Set/update TTL on an existing key
 await client.expire('session:abc123', 1800);
@@ -194,7 +185,7 @@ await client.persist('session:abc123');
 await client.set('cache:product:42', JSON.stringify(product));
 
 // GOOD — always cap cache entries
-await client.set('cache:product:42', JSON.stringify(product), { EX: 3600 });
+await client.set('cache:product:42', JSON.stringify(product), { expiration: { type: 'EX', value: 3600 } });
 ```
 
 ---
@@ -220,25 +211,30 @@ const [setResult, getResult] = await client
   .get('another-key')
   .exec(); // ['OK', 'another-value'] — all or nothing
 
-// Optimistic locking with WATCH — abort transaction if watched key changes
-await client.watch('account:1:balance');
-const balance = Number(await client.get('account:1:balance'));
-if (balance < 100) {
-  await client.unwatch();
-  throw new Error('Insufficient balance');
-}
-const tx = client.multi().decrBy('account:1:balance', 100);
-const result = await tx.exec(); // null if account:1:balance changed since WATCH
-if (result === null) {
-  throw new Error('Balance changed concurrently — retry');
+// Optimistic locking with WATCH — abort the transaction if a watched key changes.
+// WATCH is connection-scoped, so run it on an exclusive connection (pool.execute),
+// never on a shared client where other commands interleave.
+import { WatchError } from 'redis';
+
+try {
+  await pool.execute(async (c) => {
+    await c.watch('account:1:balance');
+    const balance = Number(await c.get('account:1:balance'));
+    if (balance < 100) {
+      await c.unwatch();
+      throw new Error('Insufficient balance');
+    }
+    return c.multi().decrBy('account:1:balance', 100).exec();
+  });
+} catch (err) {
+  if (err instanceof WatchError) {
+    // account:1:balance changed since WATCH — retry
+  }
+  throw err;
 }
 ```
 
-> **v5 behavior change from v4**: if the socket disconnects mid-pipeline
-> execution, any *unwritten* commands in that pipeline are now discarded
-> rather than potentially still executing server-side. This makes pipeline
-> failure semantics more predictable, but don't assume commands after a
-> disconnect point were skipped without checking results explicitly.
+If the socket disconnects mid-pipeline, commands that were not yet written are discarded and the promise rejects. Commands already written may still have executed on the server, so don't assume the whole batch was skipped without checking.
 
 ---
 
@@ -249,27 +245,31 @@ if (result === null) {
 // scanning the full keyspace, causing latency spikes for every other client
 const allKeys = await client.keys('user:*'); // ❌ blocks Redis, avoid always
 
-// ALWAYS use SCAN instead — non-blocking, cursor-based iteration
-for await (const key of client.scanIterator({ MATCH: 'user:*', COUNT: 100 })) {
-  console.log(key);
+// ALWAYS use SCAN instead — non-blocking, cursor-based iteration.
+// Iterators yield a PAGE (array) of keys per step, and pages can be empty.
+for await (const keys of client.scanIterator({ MATCH: 'user:*', COUNT: 100 })) {
+  if (keys.length === 0) continue;
+  const values = await client.mGet(keys);
 }
 
-// Manual cursor control if you need pause/resume behavior
-let cursor = 0;
+// Manual cursor control if you need pause/resume behavior (the cursor is a string)
+let cursor = '0';
 do {
   const result = await client.scan(cursor, { MATCH: 'user:*', COUNT: 100 });
   cursor = result.cursor;
   for (const key of result.keys) {
     // process key
   }
-} while (cursor !== 0);
+} while (cursor !== '0');
 
-// Type-specific scan iterators exist too — prefer these when scanning
-// a specific data type, they're more efficient
-for await (const key of client.hScanIterator('user:1')) { /* hash fields */ }
-for await (const member of client.sScanIterator('user:1:roles')) { /* set members */ }
-for await (const item of client.zScanIterator('leaderboard')) { /* sorted set members */ }
+// Type-specific scan iterators also yield pages — prefer these when scanning
+// a specific data type, they avoid loading the whole collection
+for await (const entries of client.hScanIterator('user:1')) { /* [{ field, value }] */ }
+for await (const members of client.sScanIterator('user:1:roles')) { /* string[] */ }
+for await (const items of client.zScanIterator('leaderboard')) { /* [{ value, score }] */ }
 ```
+
+With `keyPrefix` set, `scanIterator` yields keys that already include the prefix and `MATCH` is not auto-prefixed — write the prefix into the pattern, and strip it (or use an unprefixed client) before passing yielded keys back into commands such as `mGet`.
 
 ---
 
@@ -297,13 +297,6 @@ await subscriber.pSubscribe('notifications:*', (message, channel) => {
 // Unsubscribe and clean up
 await subscriber.unsubscribe('notifications');
 await subscriber.destroy();
-```
-
-```ts
-// RESP3 changes how Pub/Sub messages are delivered internally (push messages
-// vs RESP2's interleaved replies) — node-redis v5 handles this transparently
-// when RESP: 3 is set, but be aware the wire behavior differs if you're
-// debugging with raw protocol inspection tools
 ```
 
 ---
@@ -338,37 +331,50 @@ await client.evalSha(sha, { keys: ['lock:resource:1'], arguments: ['locked'] });
 
 ## Client-Side Caching (RESP3)
 
-> Requires node-redis v5.1.0+ and Redis server 7.4+ — available on your
-> current stack (client 5.12.1, server 7.4)
+The client caches read replies locally and the server pushes an invalidation when a cached key changes, removing round-trips for hot, rarely-changing keys. It requires RESP3 (the v6 default); it is unavailable if `RESP: 2` is pinned.
 
 ```ts
-// Enables the client to cache GET results locally and receive invalidation
-// pushes from the server when the underlying key changes — dramatically
-// reduces round-trips for hot, rarely-changing keys
 const client = createClient({
-  RESP: 3,
   clientSideCache: {
-    ttl: 0,          // 0 = no local expiration (relies on server invalidation)
-    maxEntries: 1000, // cap local cache size
-    evictPolicy: 'LRU',
+    ttl: 0,           // ms; 0 = no local expiry (relies on server invalidation)
+    maxEntries: 1000, // default 0 = unlimited — always set a cap
+    evictPolicy: 'LRU', // or 'FIFO'
   },
 });
+await client.connect();
 
-// Usage is transparent — no API change needed, caching happens automatically
-// under the hood for read commands on cached keys
+// Transparent: eligible read commands are cached automatically
 const value = await client.get('rarely-changing-config-key');
 ```
 
-Good candidates: config values, feature flags, rarely-changing reference
-data. Bad candidates: anything that changes on every write — the
-invalidation overhead exceeds the benefit.
+**Opt-in caching (client 6.4+).** By default the server tracks every key the connection reads. With `trackingMode: 'optin'`, only reads you mark are tracked and cached, so tracking memory and invalidation traffic match what you actually cache:
+
+```ts
+const client = createClient({
+  clientSideCache: { trackingMode: 'optin', maxEntries: 1000 },
+});
+await client.connect();
+
+await client.withCommandOptions({ cache: true }).get('config:flags'); // cached
+await client.get('counter:hits'); // not cached in optin mode
+```
+
+The `cache` command option wins over a `cacheable: (command, keys) => boolean` predicate, which wins over the mode default (`'optin'` caches nothing, `'plain'` and `'optout'` cache every eligible reply).
+
+Caveats:
+- Writes, scripts, `sendCommand()`, `multi()`, and pipelines bypass the cache.
+- Replies are cached only under the client's default type mapping; a call using `withTypeMapping()` bypasses the cache without a warning.
+- The client manages `CLIENT TRACKING` and `CLIENT CACHING` itself; sending them rejects with `ClientSideCacheCommandError`.
+- Pools share one cache across all pooled clients (`createClientPool({}, { clientSideCache: {...} })`).
+- To read hit/miss statistics or invalidate manually, pass a `BasicClientSideCache` instance and use `cache.stats()`, `cache.invalidate(key)`, and `cache.clear()`.
+
+Good candidates: config values, feature flags, rarely-changing reference data. Bad candidates: anything that changes on every write — the invalidation overhead exceeds the benefit.
 
 ---
 
-## Type Mapping (RESP3)
+## Type Mapping
 
-> v5 replaced v4's `commandOptions({ returnBuffers: true })` pattern with
-> a cleaner `withTypeMapping()` API
+`withTypeMapping()` changes how replies are decoded for one call chain, for example to return `Buffer` or `Map` instead of the default string and object types.
 
 ```ts
 import { createClient, RESP_TYPES } from 'redis';
@@ -392,8 +398,8 @@ const userBuffers = await client
 ## Legacy Mode (Callback API)
 
 ```ts
-// If migrating from a codebase that used callback-style commands,
-// v5 provides an explicit legacy wrapper rather than a global mode flag
+// If migrating from a codebase that used callback-style commands, derive an
+// explicit legacy wrapper from a normal client rather than a global mode flag
 const client = createClient();
 await client.connect();
 
@@ -403,13 +409,16 @@ legacyClient.set('key', 'value', (err, reply) => {
   console.log(reply);
 });
 
+// legacy() uses the parent client's RESP version. Under the RESP3 default,
+// callbacks receive RESP3 shapes (doubles as numbers, hash-like replies as maps);
+// pin `RESP: 2` on the parent if the callback code expects the old shapes.
 // Prefer the promise-based client for all new code — legacy() exists
 // purely as a migration bridge
 ```
 
 ---
 
-## connect-redis 10.x — Express Session Storage
+## connect-redis — Express Session Storage
 
 ```ts
 import session from 'express-session';
@@ -476,6 +485,34 @@ Notes:
   that point uses the previous TTL value, not the one about to be set.
 ```
 
+### connect-redis 10 vs 11
+
+The v11.0.0 release notes list one substantive change: it drops CommonJS ("Use Bun for development and drop CommonJS support"). They list no `RedisStore` API or option changes, so the examples above apply to both versions — only how the package is loaded differs.
+
+| | 10.0.0 | 11.0.0 |
+|---|---|---|
+| Module format | CommonJS and ESM | ESM only (`"type": "module"`; `exports` has only an `import` condition) |
+| `import { RedisStore } from 'connect-redis'` | works | works |
+| `require('connect-redis')` | works | throws `ERR_PACKAGE_PATH_NOT_EXPORTED` |
+| `await import('connect-redis')` from CommonJS | works | works |
+| Node engine | `>=22` | check the package's `engines` |
+
+```ts
+// ESM project (or TypeScript compiled to ESM): identical on 10 and 11
+import { RedisStore } from 'connect-redis';
+
+// CommonJS project on 10.x
+const { RedisStore } = require('connect-redis');
+
+// CommonJS project on 11.x: load it dynamically, so session setup becomes async
+const { RedisStore } = await import('connect-redis');
+```
+
+What the ESM-only change means in practice:
+- TypeScript compiled to CommonJS turns a static `import` into `require()`, which fails on 11. Check the compiler `module` setting and any bundler's externals handling.
+- CommonJS Jest cannot load an ESM-only package without the experimental VM-modules flag, so tests that construct a real `RedisStore` need a config change.
+- Staying on 10.x loses nothing functionally while the project is CommonJS; move to 11.x as part of an ESM migration, as its own change.
+
 ---
 
 ## Key Design Conventions
@@ -503,36 +540,67 @@ Notes:
 
 ### Rate Limiting
 
+Redis 8.8+ has `INCREX`: one atomic command that increments, enforces a cap, and sets the window TTL only when the counter is created. A request that would exceed `upperBound` is rejected without touching the key, and the reply reports an applied increment of `0`.
+
 ```ts
+// Redis 8.8+ (client method `increx`, returns [newValue, appliedIncrement])
+async function checkRateLimit(userId: string, limit: number, windowSeconds: number): Promise<boolean> {
+  const [, applied] = await client.increx(`rate-limit:${userId}`, {
+    upperBound: limit,
+    expiration: { type: 'EX', value: windowSeconds, ENX: true }, // ENX: set the TTL only if the key has none
+  });
+  return applied !== 0;
+}
+```
+
+On servers older than 8.8, use `MULTI` so the increment and the TTL cannot be separated (a bare `INCR` followed by a separate `EXPIRE` leaves a key with no TTL if the process dies between them):
+
+```ts
+// Redis 7.0+ (EXPIRE ... NX)
 async function checkRateLimit(userId: string, limit: number, windowSeconds: number): Promise<boolean> {
   const key = `rate-limit:${userId}`;
-  const count = await client.incr(key);
-  if (count === 1) {
-    await client.expire(key, windowSeconds); // only set TTL on first request in window
-  }
-  return count <= limit;
+  const [count] = await client.multi().incr(key).expire(key, windowSeconds, 'NX').exec();
+  return Number(count) <= limit;
 }
 ```
 
 ### Distributed Lock (Simple)
 
+Store a unique token as the lock value and release with a compare-and-delete, so a holder whose lock already expired cannot delete the next holder's lock.
+
 ```ts
-async function acquireLock(resource: string, ttlMs: number): Promise<boolean> {
-  const result = await client.set(`lock:${resource}`, '1', {
-    NX: true,           // only set if not already present
-    PX: ttlMs,           // expire in milliseconds — lock auto-releases if holder crashes
+import { randomUUID } from 'node:crypto';
+
+async function acquireLock(resource: string, ttlMs: number): Promise<string | null> {
+  const token = randomUUID();
+  const result = await client.set(`lock:${resource}`, token, {
+    condition: 'NX', // only set if not already present
+    expiration: { type: 'PX', value: ttlMs }, // lock auto-releases if the holder crashes
   });
-  return result === 'OK';
+  return result === 'OK' ? token : null;
 }
 
-async function releaseLock(resource: string): Promise<void> {
-  await client.del(`lock:${resource}`);
+// Redis 8.4+ — delete only if the value still equals our token
+// (`delEx` is marked experimental in node-redis)
+async function releaseLock(resource: string, token: string): Promise<boolean> {
+  const deleted = await client.delEx(`lock:${resource}`, { condition: 'IFEQ', matchValue: token });
+  return deleted === 1;
 }
-
-// For production distributed locking with correctness guarantees across
-// multiple Redis nodes, use a dedicated Redlock implementation rather than
-// this simplified single-node pattern.
 ```
+
+Before 8.4, do the compare-and-delete in a Lua script instead:
+
+```ts
+const RELEASE_SCRIPT = `
+  if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+  end
+  return 0
+`;
+await client.eval(RELEASE_SCRIPT, { keys: [`lock:${resource}`], arguments: [token] });
+```
+
+This is a single-node lock. For correctness guarantees across multiple Redis nodes, use a dedicated Redlock implementation.
 
 ### Cache-Aside
 
@@ -543,7 +611,7 @@ async function getProduct(id: string): Promise<Product> {
   if (cached) return JSON.parse(cached);
 
   const product = await db.products.findById(id);
-  await client.set(cacheKey, JSON.stringify(product), { EX: 3600 });
+  await client.set(cacheKey, JSON.stringify(product), { expiration: { type: 'EX', value: 3600 } });
   return product;
 }
 
@@ -554,122 +622,38 @@ async function invalidateProductCache(id: string): Promise<void> {
 
 ---
 
-## Redis Server 7.4 — What's Available
+## Redis 8 Server Features
 
-Your server (7.4) includes hash field-level TTL, introduced in 7.4:
+Redis 8 folds JSON, Search, Time Series, and the probabilistic types (Bloom, Cuckoo, Count-min, Top-k, t-digest) into core Redis — no separate modules — and adds vector sets. It is licensed under your choice of RSALv2, SSPLv1, or AGPLv3; the AGPLv3 option returned Redis to an OSI-approved license. Everything up to 8.10 is available on the baseline; later versions are tagged.
 
-```ts
-// Set an expiration on individual hash fields (not the whole key) — 7.4+
-await client.hExpire('user:1', ['sessionToken'], 300); // expire just this field in 5 minutes
-await client.hTTL('user:1', ['sessionToken']); // check remaining TTL on the field
-await client.hPersist('user:1', ['sessionToken']); // remove field-level TTL
-```
-
----
-
-## Forward-Looking: node-redis v6 (Not Yet Adopted)
-
-> **Do not use these patterns yet** — informational only, for future migration
-> planning. v6 is already released (6.0.0 shipped May 2026); "not adopted" means
-> not adopted *here*, not "not available".
-
-**Where to look first (read these in full before upgrading):**
-
-- Migration guide: `docs/v5-to-v6.md` in the node-redis repo
-  (`https://github.com/redis/node-redis/blob/redis@6.0.0/docs/v5-to-v6.md`)
-- Release notes: `https://github.com/redis/node-redis/releases` — the
-  `redis@6.0.0` entry has the "Breaking Changes" list; later 6.x entries
-  (6.1, 6.2, 6.3) add features and fixes, check them for anything touching
-  the commands you use
-- Supported server versions: `SUPPORTED_REDIS_VERSIONS.md` in the repo root —
-  confirm Redis 7.4 is still supported before upgrading the client
-- Compatibility of companion packages is **not** covered by node-redis docs:
-  check `connect-redis` (peer `redis >=5`, so it accepts v6) and
-  `@socket.io/redis-adapter` (see below)
-
-**Breaking changes in v6.0.0:**
-
-- **RESP3 becomes the default protocol** (v5: RESP2 unless `RESP: 3`).
-  Pin the old behavior with `createClient({ RESP: 2 })` (also for pools,
-  cluster, sentinel). Pub/Sub delivery and some reply shapes change.
-- **`commandOptions.timeout` now defaults to 5000 ms** (v5: no timeout).
-  Opt out with `commandOptions: { timeout: undefined }`.
-- **`socket.keepAliveInitialDelay` goes 5000 → 30000 ms.**
-- **`maintNotifications` default follows RESP:** `"auto"` on RESP3,
-  `"disabled"` on RESP2. Set `"disabled"` explicitly to keep v5 behavior on RESP3.
-- **Node.js >= 20** required.
-- RESP3-only reply normalization (`XREAD`, `XREADGROUP`, search, time-series),
-  plain-object instead of null-prototype replies, and `legacy()` callback mode
-  switching to RESP3 shapes.
-- `unstableResp3`/`unstableResp3Modules` options removed.
-
-**Safest upgrade path:** upgrade with `RESP: 2` pinned (and the timeout and
-keep-alive opt-outs if you want zero behavior change), verify, then try RESP3
-as a separate step.
-
-**Verify against a real Redis, not mocks:** unit tests that `jest.mock('redis')`
-can't catch protocol or timeout changes. Exercise session login/logout, any
-`eval`/lock paths, and cross-instance Socket.IO broadcast through
-`@socket.io/redis-adapter` — the adapter's own CI runs against node-redis 5.x,
-so v6 support is unconfirmed by its maintainers.
-
-Other v6 additions (not relevant to a single-node 7.4 setup): Redis 8.8
-commands (`INCREX`, `XNACK`, array commands, `CLIENT UNBLOCK`),
-sentinel/cluster pub/sub fixes, OpenTelemetry metrics and
-`diagnostics_channel`.
-
----
-
-## Forward-Looking: Redis Server 8.x (Not Yet Adopted)
-
-> **Your server is 7.4.** These notes exist so an eventual upgrade to 8.x
-> doesn't surprise you. Do not write code assuming these commands/behaviors
-> exist until the server is actually upgraded and tested.
-
-### Licensing Change
-
-Redis 8.0+ is licensed under **AGPLv3** (Redis returned to open source in
-2025, after the 2024 SSPL/RSAL licensing change). This reverses the 2024
-licensing controversy — worth knowing if your organization has open-source
-licensing review processes tied to Redis version upgrades.
-
-### Built-In Modules (Previously Separate)
-
-Redis 8.0 merges what used to be separate Redis Stack modules directly into
-core Redis: **JSON, Search, TimeSeries, Bloom filter, Cuckoo filter,
-Count-min sketch, Top-k, t-digest**, plus a new **Vector set** data type
-for similarity search (AI/semantic search use cases). If you ever adopted
-Redis Stack modules separately, the 8.x upgrade removes the need for
-separate module installation — but audit any module-specific commands
-before upgrading, since module handling changes are one of the more
-involved parts of a 7.4 → 8.0 migration.
-
-### New Hash Commands (Building on 7.4's Field TTL)
+| Version | Highlights |
+|---|---|
+| 7.4 | Hash field TTL: `hExpire`, `hTTL`, `hPersist` |
+| 8.0 | `hGetEx`, `hSetEx`, `hGetDel`; ACL categories (`@read`, `@write`, ...) now include the module commands, so a user with `+@all -@write` can no longer run `JSON.SET` |
+| 8.2 | `xAckDel`, `xDelEx`; `BITOP` `DIFF`/`DIFF1`/`ANDOR`/`ONE`; `CLUSTER SLOT-STATS`; `OVERWRITTEN` and `TYPE_CHANGED` keyspace events |
+| 8.4 | `SET ... IFEQ`/`IFNE`/`IFDEQ`/`IFDNE`, `delEx`, `digest`, `mSetEx`; `XREADGROUP ... CLAIM`; atomic slot migration (`CLUSTER MIGRATION`) |
+| 8.6 | `XADD` idempotency (`IDMP`/`IDMPAUTO`); `volatile-lrm` and `allkeys-lrm` eviction; `HOTKEYS`; TLS-certificate client authentication |
+| 8.8 | `increx`; Array data type; `xNack`; `COUNT` aggregator for `ZUNION`/`ZINTER`; hash-field keyspace notifications |
+| 8.10 | Compact hashes (a memory-saving hash encoding); `BACKUP`; `lMoveM`/`blMoveM`; `sUnionCard`/`sDiffCard`; `XREAD`/`XREADGROUP` `MAXCOUNT`/`MAXSIZE` |
+| 8.12+ (GA 2026-11; client 6.4+) | Set-member expiry (`sAddEx`, `sExpire`, `sTTL`, ...); compressed bitmaps and `bitRangeIntArray`; `BLESS` (eviction protection); `zMove`/`zMoveMember`/`bzMove` |
 
 ```ts
-// Available on Redis 8.0+ server only — will error against your 7.4 server
-// HGETEX — fetch a hash field and optionally set an expiration in one call
-// HSETEX — set a hash field and optionally set an expiration in one call
-// HGETDEL — fetch and delete a hash field atomically
+// 8.0+: write hash fields and set their TTL in one call
+await client.hSetEx('session:abc123', { userId: '42', csrf: 'x9f' }, { expiration: { type: 'EX', value: 1800 } });
+
+// 8.0+: read fields and slide the TTL (the reply array matches the field order)
+const [userId] = await client.hGetEx('session:abc123', ['userId'], { expiration: { type: 'EX', value: 1800 } });
+
+// 8.0+: fetch and delete atomically — one-time tokens
+const [otp] = await client.hGetDel('session:abc123', ['otp']);
+
+// 7.4+: expire individual hash fields
+await client.hExpire('user:1', ['sessionToken'], 300);
 ```
 
-### Other Breaking Changes to Review Before Upgrading
+**Keep the server patched.** Minor tags such as `redis:8.10-alpine` float across patch releases, but a running container only picks one up when you pull the image again and recreate it. Patch releases regularly carry security fixes (8.10.3 fixed a heap overflow when propagating a `PUBLISH` larger than 4 GB over the cluster bus).
 
-- `GETRANGE` now returns an empty bulk when the negative end index is out
-  of range (previously different behavior)
-- `SCAN` command optimized when matching a specific data type
-- New I/O threading implementation (`io-threads` config) — may need tuning
-  after upgrade for multi-core throughput
-- Improved replication mechanism — test replica behavior in staging before
-  a production upgrade, replication internals changed
-- CVE-2025-21605, CVE-2025-27151, CVE-2025-46818 and others were fixed
-  across the 7.x → 8.0 line — check the full CVE list for your specific
-  current patch version when planning the upgrade timeline, since some of
-  these may warrant an earlier patch-level bump even before a full 8.x move
-
-**When you're ready to test 8.x**: read the official Redis 8.0 release
-notes and breaking changes page in full, and update the version block at
-the top of this skill file once the migration is validated and shipped.
+**Managed hosts may lag.** Managed Redis-compatible services and forks (for example Valkey-based offerings) often trail Redis 8.x and may not implement Redis-8-only commands such as `INCREX`, `DELEX`, or `HGETEX`. Confirm the minimum version a command needs against the host you deploy to before relying on it, and fall back to the older pattern shown in "Common Patterns" where the host is older.
 
 ---
 
@@ -677,14 +661,9 @@ the top of this skill file once the migration is validated and shipped.
 
 Load these when the task goes deeper than the summaries above:
 
-- **`references/data-structures.md`** — deep patterns for each Redis data
-  type: hash field TTL details, sorted set ranking patterns, streams
-  (`XADD`/`XREAD`), HyperLogLog, geospatial commands
-- **`references/production-ops.md`** — connection resilience, monitoring,
-  memory management, `MEMORY USAGE`/`OBJECT ENCODING` inspection, cluster
-  vs standalone considerations, backup/persistence (RDB vs AOF)
+- **`references/data-structures.md`** — deep patterns for each Redis data type: hash field TTL and `HGETEX`/`HSETEX`, sorted set ranking patterns, set member expiry, streams (`XADD`/`XREAD`, idempotency, `XACKDEL`), HyperLogLog, geospatial commands, bitmaps
+- **`references/production-ops.md`** — connection resilience, health checks, monitoring (`INFO`, `SLOWLOG`, `HOTKEYS`), memory management and eviction policies, persistence (RDB vs AOF), container setup, standalone vs cluster, ACLs and hardening
 
-> Socket.IO's Redis adapter (`@socket.io/redis-adapter`): see the **socket.io**
-> skill, not this one.
+> Socket.IO's Redis adapter (`@socket.io/redis-adapter`): see the **socket.io** skill, not this one.
 
-*Last Updated: 2026-10-17*
+*Last Updated: 2026-11-24*

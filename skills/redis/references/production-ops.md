@@ -1,8 +1,6 @@
 # Redis Production Operations — Deep Reference
 
-> Load this file for connection resilience, monitoring, memory management,
-> and persistence configuration. Targets Redis server 7.4 and node-redis
-> client 5.12.1.
+> Load this file for connection resilience, monitoring, memory management, and persistence configuration. Targets Redis server 8.10+ and node-redis 6.3+. Features newer than 8.10 are tagged with their minimum version.
 
 ---
 
@@ -48,16 +46,26 @@ client.on('ready', () => {
   console.info('Redis client ready');
 });
 
+// Fires when reconnectStrategy gives up, just before the companion 'error'.
+// The client will not reconnect on its own — destroy it and create a new one,
+// or exit and let the orchestrator restart the process.
+client.on('terminated', (cause) => {
+  console.error('Redis client will not reconnect', cause);
+});
+
 client.on('end', () => {
   console.warn('Redis client connection closed');
 });
 ```
+
+Commands are bounded by `commandOptions.timeout` (default 5000 ms in node-redis 6), so a hung server surfaces as a rejected command rather than an indefinite wait. While the client is reconnecting, commands queue in memory by default; set `disableOfflineQueue: true` if you would rather fail fast than buffer.
 
 ### Health Checks
 
 ```ts
 // Simple liveness check for a health endpoint
 async function isRedisHealthy(): Promise<boolean> {
+  if (!client.isReady) return false; // cheap check before spending a round-trip
   try {
     const pong = await client.ping();
     return pong === 'PONG';
@@ -79,11 +87,12 @@ app.get('/health/redis', async (req, res) => {
 async function gracefulShutdown() {
   console.log('Shutting down...');
   try {
-    // .destroy() closes immediately — use when you don't need pending
-    // commands to complete. Prefer this in most shutdown paths.
-    await client.destroy();
+    // close() waits for in-flight commands to finish, then closes the socket
+    await client.close();
   } catch (err) {
     console.error('Error during Redis shutdown', err);
+    // destroy() closes immediately and drops pending commands — use it as the fallback
+    client.destroy();
   }
   process.exit(0);
 }
@@ -112,6 +121,7 @@ const statsInfo = await client.info('stats');
 redis-cli monitor
 
 # Slow query log — commands exceeding a configured threshold
+# (8.10+ also reports each entry's total argument count; 8.12+ reports CPU time)
 redis-cli slowlog get 10
 redis-cli config set slowlog-log-slower-than 10000  # microseconds
 
@@ -123,12 +133,17 @@ redis-cli info memory
 
 # Keyspace stats (key counts per database)
 redis-cli info keyspace
+
+# Latency percentiles (8.10+ redis-cli)
+redis-cli --latency --latency-percentiles 50,99,99.9
 ```
 
 ```ts
 // Programmatic slow log access
 const slowLogs = await client.sendCommand(['SLOWLOG', 'GET', '10']);
 ```
+
+**Hot key detection (Redis 8.6+).** `HOTKEYS` samples traffic and reports the most heavily used keys by CPU time and network bytes, which is the quickest way to find the key behind a latency spike. The client exposes `hotkeysStart`, `hotkeysGet`, `hotkeysStop`, and `hotkeysReset`; they need a single sticky connection, so they are not available on the cluster client — run them against one node. Cluster deployments on 8.2+ can also use `CLUSTER SLOT-STATS` for per-slot key counts, CPU time, and network usage.
 
 ---
 
@@ -167,6 +182,8 @@ maxmemory-policy allkeys-lru   # evict least-recently-used keys across all keys
 # allkeys-lfu        — least-frequently-used, all keys
 # volatile-lfu        — LFU, only keys with TTL
 # volatile-ttl         — evict keys with the shortest remaining TTL first
+# allkeys-lrm          — least-recently-MODIFIED, all keys (8.6+)
+# volatile-lrm         — least-recently-modified, only keys with a TTL (8.6+)
 # noeviction             — reject writes when full (default — often wrong for caches)
 ```
 
@@ -175,6 +192,9 @@ Choosing a maxmemory-policy:
 - Pure cache use case, no persistent data in Redis → allkeys-lru or allkeys-lfu
 - Mixed use case (some keys are cache, some are durable state) →
   volatile-lru/volatile-lfu, and ensure durable keys never get a TTL
+- Write-heavy workloads where reads should not keep a key alive → the lrm
+  policies (8.6+), which rank keys by last modification instead of last access
+- To shield specific keys from eviction on 8.12+, use BLESS
 - If you're unsure, allkeys-lru is the safest general default for
   a cache-primary Redis instance
 ```
@@ -196,6 +216,9 @@ appendonly yes
 appendfsync everysec   # fsync every second — good balance of durability/perf
 # appendfsync always   — fsync every write, safest but slowest
 # appendfsync no        — let the OS decide, fastest but least durable
+
+# 8.4+: let Redis repair a small corrupted AOF tail on startup instead of refusing to start
+aof-load-corrupt-tail-max-size 1048576   # bytes — the largest corrupted tail you accept repairing
 ```
 
 ```
@@ -221,15 +244,17 @@ redis-cli lastsave
 redis-cli bgrewriteaof
 ```
 
+Redis 8.10 adds a `BACKUP` command family (`BACKUP START`, `STATUS`, `LIST`, `SEAL`, `ABORT`, `CLEANUP`) that produces a node-side backup built on the multi-part AOF files. Like `HOTKEYS`, it needs a sticky connection to a single node and is not exposed on the cluster client.
+
 ---
 
 ## Docker / Container Considerations
 
 ```yaml
-# docker-compose.yml — production-oriented Redis 7.4 service definition
+# docker-compose.yml — production-oriented Redis 8.10 service definition
 services:
   redis:
-    image: docker.io/redis:7.4-alpine
+    image: docker.io/redis:8.10-alpine
     command: >
       redis-server
       --maxmemory 2gb
@@ -256,16 +281,17 @@ volumes:
 ```
 
 ```bash
-# If running with a password, pass it via env or secrets, never in the
-# command line where it's visible in `docker inspect` / process listings
+# If running with a password, pass it via a secret or env var, never in the
+# command line where it's visible in `docker inspect` / process listings.
+# A floating minor tag (8.10-alpine) only picks up patch releases when you
+# pull again and recreate the container:
+#   podman pull docker.io/redis:8.10-alpine   (or: docker pull ...)
 ```
 
 ```yaml
 services:
   redis:
-    image: docker.io/redis:7.4-alpine
-    environment:
-      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+    image: docker.io/redis:8.10-alpine
     secrets:
       - redis_password
     command: >
@@ -280,7 +306,7 @@ secrets:
 ## Standalone vs Cluster — When to Consider Clustering
 
 ```
-Standalone (your current setup, redis:7.4-alpine) is appropriate when:
+Standalone (a single redis:8.10 container) is appropriate when:
 - Working dataset fits comfortably in one node's memory
 - Throughput requirements are within a single instance's capacity
 - Simpler operational model is a priority (one node to monitor, back up, patch)
@@ -295,12 +321,13 @@ Consider Redis Cluster when:
 ```
 
 ```ts
-// node-redis cluster client — different API surface from createClient()
-// per the main skill's node-redis notes, cluster support has historically
-// had rougher edges (missing convenience methods some createClient() users
-// expect, less mature TypeScript support) — evaluate carefully, and
-// consider whether Sentinel-based HA meets your actual need before
-// reaching for full clustering
+// node-redis cluster client — same command surface as createClient(), built on
+// a slot map. Since node-redis 6.2 the cluster client follows each command's
+// server-declared request/response policy: multi-key commands that span slots
+// (MGET, MSET, DEL, EXISTS, TOUCH, UNLINK) are split per slot and reassembled
+// in caller order, and fan-out commands (KEYS, DBSIZE, SCAN, ...) run across
+// every shard. Commands that need one sticky connection (HOTKEYS, BACKUP) are
+// not available on it.
 import { createCluster } from 'redis';
 
 const cluster = createCluster({
@@ -313,19 +340,20 @@ const cluster = createCluster({
 await cluster.connect();
 ```
 
+Redis 8.4+ migrates slots atomically (`CLUSTER MIGRATION`), so resharding no longer leaves a window where a slot is unavailable. Client-side `scanIterator` on a cluster walks the masters one after another and throws `ScanIteratorInterruptedError` if the serving node leaves mid-scan.
+
 ---
 
 ## Security Checklist
 
 ```ini
 # redis.conf hardening baseline
-requirepass <strong-random-password>   # always set a password
+requirepass <strong-random-password>   # always set a password (this secures the `default` ACL user)
 bind 127.0.0.1 -::1                     # bind only to needed interfaces, never 0.0.0.0 publicly
 protected-mode yes                       # refuse external connections without auth
-rename-command FLUSHALL ""              # disable dangerous commands entirely if not needed
-rename-command FLUSHDB ""
-rename-command CONFIG ""                 # or rename to something non-obvious if you still need it
 ```
+
+Restrict dangerous commands with ACLs (next section) rather than `rename-command` — ACLs scope access per user, are visible in `ACL LIST`, and can be changed at runtime.
 
 ```ts
 // Application-side: never construct Redis commands from unsanitized user
@@ -348,13 +376,19 @@ await client.eval(script, { keys: ['some-key'], arguments: [userInput] }); // �
 
 ```bash
 # Create a limited-privilege user for a specific service — instead of
-# every service sharing the same requirepass credential
-redis-cli ACL SETUSER app-readonly on '>strongpassword' '~cache:*' +get +exists -@all
+# every service sharing the same requirepass credential.
+# ACL rules apply left to right, so revoke everything FIRST, then allow-list.
+redis-cli ACL SETUSER app-readonly on '>strongpassword' '~cache:*' -@all +get +exists
 
 # ~cache:*     — only allow access to keys matching this pattern
-# +get +exists — explicitly allow only these commands
-# -@all         — deny everything else by default, then allow-list from there
+# -@all         — deny every command first
+# +get +exists — then allow only these commands
+
+# Verify what a user can do without logging in as them
+redis-cli ACL DRYRUN app-readonly get cache:product:42
 ```
+
+Since Redis 8.0 the standard ACL categories (`@read`, `@write`, ...) also cover the former module commands (`JSON.*`, `FT.*`, `TS.*`, probabilistic, vector sets). A user defined as `+@all -@write` can therefore no longer run `JSON.SET`, and a user that relied on the old behavior needs the relevant category added explicitly. Redis 8.6+ can also authenticate clients from their TLS certificate (`tls-auth-clients-user`), which removes the shared password for services that already hold client certificates.
 
 ```ts
 // Connect as a specific ACL user
@@ -368,4 +402,4 @@ it actually needs — particularly valuable if multiple services or teams
 share one Redis instance, since it limits blast radius if one service's
 credentials or code has a bug.
 
-*Last Updated: 2026-07-30*
+*Last Updated: 2026-11-24*

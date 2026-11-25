@@ -640,11 +640,11 @@ io.on('connection', (socket) => {
 Required the moment you run more than one Node.js process/instance — without
 it, a diner connected to server A never receives events emitted from server B.
 
-> **Upgrading `redis` (node-redis) to v6:** `@socket.io/redis-adapter` 8.3.0
-> (latest, Mar 2024) is tested upstream against node-redis 5.x only, and v6
-> switches to RESP3 by default, which changes Pub/Sub delivery. Pin
-> `RESP: 2` on the client first and verify a cross-instance broadcast before
-> trusting it. See the redis skill's node-redis v6 section.
+> **node-redis 6 and the adapter:** `@socket.io/redis-adapter` 8.3.0
+> (latest, Mar 2024) is tested upstream against node-redis 5.x only, and
+> node-redis 6 defaults to RESP3, which changes Pub/Sub delivery. Pin
+> `RESP: 2` on the adapter's clients and verify a cross-instance broadcast
+> before trusting RESP3. See "Client Defaults to Know" in the redis skill.
 
 ```ts
 import { Server } from 'socket.io';
@@ -673,7 +673,7 @@ const io = new Server(httpServer, {
 // sharded pub/sub channels instead of regular pub/sub
 import { createShardedAdapter } from '@socket.io/redis-adapter';
 io.adapter(createShardedAdapter(pubClient, subClient));
-// Your server (redis:7.4-alpine per the redis skill) supports this
+// Requires Redis 7.0+; the redis skill's server baseline (8.10+) supports this
 ```
 
 **Sticky sessions**: if any client falls back to HTTP long-polling (not

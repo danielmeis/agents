@@ -1,17 +1,12 @@
 # Redis Data Structures — Deep Reference
 
-> Load this file for deep patterns on hash field TTL, sorted sets, streams,
-> HyperLogLog, and geospatial commands. Targets Redis server 7.4 and
-> node-redis client 5.12.1 (see main SKILL.md for version scope).
+> Load this file for deep patterns on hash field TTL, sorted sets, set member expiry, streams, HyperLogLog, geospatial commands, and bitmaps. Targets Redis server 8.10+ and node-redis 6.3+ (see main SKILL.md for version scope). Commands newer than 8.10 are tagged with their minimum version.
 
 ---
 
-## Hash Field TTL (Redis 7.4+)
+## Hash Field TTL
 
-Your server version (7.4) introduced per-field expiration on hashes — a
-genuinely new capability, not available on 7.2 or earlier. This is useful
-for storing multiple pieces of user state with different lifetimes in one
-hash instead of scattering them across separate keys.
+Per-field expiration on hashes arrived in Redis 7.4, and Redis 8.0 added `HGETEX`, `HSETEX`, and `HGETDEL`. It lets one hash hold several pieces of state with different lifetimes instead of scattering them across separate keys.
 
 ```ts
 // Set TTL on specific fields within a hash — other fields in the same
@@ -48,6 +43,26 @@ await client.hpExpire('user:1', ['otpCode'], 300000);   // ms
 await client.hpTTL('user:1', ['otpCode']);                // remaining ms
 ```
 
+```ts
+// Redis 8.0+: write fields and their TTL in one atomic call
+// (the expiration applies to every field written by the call)
+await client.hSetEx(
+  'user:1',
+  { otpCode: '482913' },
+  { expiration: { type: 'EX', value: 300 } },
+);
+
+// Read fields and slide their TTL; the reply array matches the field order
+const [sessionToken] = await client.hGetEx(
+  'user:1',
+  ['sessionToken'],
+  { expiration: { type: 'EX', value: 1800 } },
+);
+
+// Fetch and delete in one step — one-time codes cannot be read twice
+const [otp] = await client.hGetDel('user:1', ['otpCode']);
+```
+
 ---
 
 ## Sorted Sets — Ranking and Time-Ordered Patterns
@@ -77,6 +92,9 @@ const midTier = await client.zRangeByScore('game:leaderboard', 1000, 2000);
 
 // Remove a member
 await client.zRem('game:leaderboard', 'player:3');
+
+// 8.12+ (client 6.4+): atomically move the lowest-scored members to another sorted set
+await client.zMove('queue:pending', 'queue:processing', 'MIN', { COUNT: 10 });
 ```
 
 ```ts
@@ -113,6 +131,19 @@ async function slidingWindowRateLimit(
   const count = results[2] as number;
   return count <= limit;
 }
+```
+
+---
+
+## Set Member Expiry (Redis 8.12+, client 6.4+)
+
+Sets support per-member TTLs, mirroring hash field TTL. Useful for "currently active" sets where members should age out on their own.
+
+```ts
+await client.sAdd('active:sessions', ['s:1', 's:2']);
+await client.sExpire('active:sessions', ['s:1'], 600);   // s:1 expires in 10 minutes
+await client.sTTL('active:sessions', ['s:1', 's:2']);    // remaining seconds per member; -1 = no TTL
+await client.sPersist('active:sessions', ['s:1']);       // remove the member TTL
 ```
 
 ---
@@ -158,6 +189,21 @@ if (groupEntries) {
 
 // Trim the stream to prevent unbounded growth
 await client.xTrim('events:orders', 'MAXLEN', 10000); // keep last ~10k entries
+```
+
+```ts
+// Redis 8.6+: idempotent producer. A retry carrying the same pid + iid is
+// deduplicated by the server instead of appending a second entry.
+await client.xAdd(
+  'events:orders',
+  '*',
+  { type: 'order_created', orderId: '42' },
+  { IDMP: { pid: 'orders-service', iid: 'order-42-created' } },
+);
+
+// Redis 8.2+: acknowledge and delete in one atomic step. The ACKED policy only
+// deletes the entry once every consumer group has acknowledged it.
+await client.xAckDel('events:orders', 'order-processors', entry.id, 'ACKED');
 ```
 
 ```
@@ -241,4 +287,6 @@ await client.bitOp('AND', 'active-both-days', [
 const bothDaysCount = await client.bitCount('active-both-days');
 ```
 
-*Last Updated: 2026-07-31*
+`BITOP` also supports `DIFF`, `DIFF1`, `ANDOR`, and `ONE` (Redis 8.2+). Redis 8.12+ adds compressed (Roaring) bitmaps for sparse data and `bitRangeIntArray` (client 6.4+) to return the offsets of set bits in a range.
+
+*Last Updated: 2026-11-24*
