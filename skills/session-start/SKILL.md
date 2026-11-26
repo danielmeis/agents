@@ -19,7 +19,7 @@ argument-hint: "[first request of the session]"
 
 ## Step 1: Load the Base Context
 
-1. Read `~/.copilot/instructions/copilot-instructions.md` in full. It is only path-listed in context, not inlined, unless the file is already open.
+1. Read `instructions/copilot-instructions.md` in full. It is only path-listed in context, not inlined, unless the file is already open.
 2. Load and run the `grill-me` skill.
 3. Do both before any other tool call or reply, apart from loading this skill.
 
