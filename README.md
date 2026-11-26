@@ -36,6 +36,7 @@ agents/
 │   ├── redis/
 │   ├── release-notes/                 # /release-notes (task skill)
 │   ├── security-best-practices/
+│   ├── session-start/                 # Auto-loaded on the first turn of a session (reads instructions, loads grill-me)
 │   ├── socketio/
 │   ├── ticket-writing/                # /ticket-writing (task skill)
 │   ├── typescript/
@@ -189,4 +190,4 @@ Each task skill takes its input as text after the command; the `argument-hint` i
 
 The `wordpress-router` and `wp-*` skills (`wp-block-development`, `wp-block-themes`, `wp-patterns`, `wp-performance`, `wp-plugin-development`, `wp-plugin-directory-guidelines`, `wp-rest-api`, `wp-wpcli-and-ops`) come from [WordPress/agent-skills](https://github.com/WordPress/agent-skills), which is licensed GPL-2.0-or-later. They are not covered by this repo's MIT license. Everything else is under this repo's [LICENSE](LICENSE).
 
-*Last Updated: 2026-11-19*
+*Last Updated: 2026-11-25*
