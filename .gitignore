@@ -15,3 +15,6 @@ local/skills/*
 
 # Un-ignore the template directory and its contents
 !local/skills/_template/
+
+# Un-ignore setup-copilot-skills.conf.example
+!local/setup-copilot-skills.conf.example

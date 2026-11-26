@@ -12,7 +12,7 @@ If you cloned this repo rather than maintain it, treat `skills/` and `instructio
 
 - **Always fully read a skill before using it — do not assume it is correct or complete**.
 
-**After changing settings or adding skills, you may need to reload VS Code to apply them.**
+**After adding, removing, or renaming skills, start a fresh Copilot session — skill discovery runs at session start.**
 
 ---
 
@@ -23,7 +23,8 @@ agents/
 ├── instructions/
 │   └── copilot-instructions.md        # Always-on base rules, registered as an instructions file
 ├── helpers/
-│   └── session-start.md               # Example user-memory note that makes the agent read the instructions first
+│   ├── session-start.md               # Example user-memory note that makes the agent read the instructions first
+│   └── setup-copilot-skills.sh        # Symlinks skills + instructions into ~/.copilot/ for the Copilot harness
 ├── skills/                            # Shared skills — synced across machines via git (each folder holds a SKILL.md)
 │   ├── _template/
 │   │   └── SKILL-template.md          # Starter template for new skills
@@ -50,9 +51,10 @@ agents/
 │   ├── wp-plugin-directory-guidelines/
 │   ├── wp-rest-api/
 │   └── wp-wpcli-and-ops/
-└── local/                             # GITIGNORED — machine-specific; only local/skills/_template/ is tracked
+└── local/                             # GITIGNORED — machine-specific; only local/skills/_template/ and the .conf.example are tracked
     ├── plans/                         # Ephemeral execution plans
     ├── pull-requests/                 # Saved PR drafts
+    ├── setup-copilot-skills.conf.example  # Copy to setup-copilot-skills.conf and add your extra skill repos
     └── skills/                        # Local skills — private to this machine
         ├── _template/
         │   └── PRIVATE-SKILL-template.md  # Starter template for private skills (project or otherwise)
@@ -89,42 +91,39 @@ Everything is a skill (`skills/my-skill/SKILL.md`). Prompt files (`*.prompt.md`)
 
 ---
 
-## VS Code Configuration
+## Copilot Harness Setup
 
-Add the following to your workspace `.code-workspace` file's `"settings"` block, adjusting paths to match where you cloned this repo. To open it: Code > Preferences > Settings > Workspace > "Chat" > `edit in settings.json`.
+The VS Code Local agent harness is deprecated and will be removed by **February 2027** ([migration guide](https://code.visualstudio.com/docs/agent-customization/migrate-customizations#_move-customizations-from-configured-locations)). The Copilot harness discovers customizations natively from `~/.copilot/` — the old `chat.agentSkillsLocations` and `chat.instructionsFilesLocations` settings are no longer needed and this repo no longer uses them.
 
-**Critical: adjust the paths to point to the agents repo.**
+Run the setup script to wire everything up:
 
-```json
-"chat.instructionsFilesLocations": {
-    "~/Websites/agents/instructions/copilot-instructions.md": true
-},
-"chat.agentSkillsLocations": {
-    "~/Websites/agents/skills": true,
-    "~/Websites/agents/local/skills": true
-},
-"chat.agentFilesLocations": {
-    "~/Websites/agents": true
-}
+```bash
+helpers/setup-copilot-skills.sh
 ```
 
-`chat.agentFilesLocations` points VS Code at a folder to scan for custom agent files (`*.agent.md`). This repo does not ship any yet.
+It creates one directory symlink per source root, mirroring the repo layout inside the harness's native locations:
 
-### Profile settings (optional)
-
-To apply base instructions even when working outside your main workspace, add the instructions entry to your active VS Code profile's `settings.json`. To open it: Code > Preferences > Settings > User > "Chat" > `edit in settings.json`.
-
-```json
-"chat.instructionsFilesLocations": {
-    "~/Websites/agents/instructions/copilot-instructions.md": true
-}
 ```
+~/.copilot/instructions                 -> ~/Websites/agents/instructions
+~/.copilot/skills/agents/skills        -> ~/Websites/agents/skills
+~/.copilot/skills/agents/local/skills  -> ~/Websites/agents/local/skills
+```
+
+Because the links are directory-level, `git pull` is the entire update workflow — skills added, removed, or renamed in the repo appear automatically in the next Copilot session, with no re-sync step. The script is idempotent: re-running it updates existing symlinks in place (`ln -sfn`) and never overwrites anything that is not a symlink, so hand-installed skills are safe.
+
+Paths can be overridden per machine via environment variables (`COPILOT_DIR`, `AGENTS_INSTRUCTIONS`, `AGENTS_SKILLS`, `LOCAL_SKILLS`); defaults derive from the script's own location, so any clone path works. Additional personal skill repos go in `local/setup-copilot-skills.conf` (gitignored) — copy `local/setup-copilot-skills.conf.example` to that name and add one `link_skill_group` call per repo, linking it under its own group such as `~/.copilot/skills/<group>/skills`.
+
+Note: `~/.copilot/agents/` is reserved by the harness for custom agent files (`*.agent.md`) — do not place skills there. This repo does not ship any custom agents yet.
+
+### Verify the migration
+
+In VS Code, run **Chat: Open Customizations** from the Command Palette and check the **Migrations** tab — correctly placed skills show no pending migrations, and misplaced locations appear under **Needs attention**. Then start a fresh Copilot session and confirm the skills and instructions are listed.
 
 ---
 
 ## How `instructions/copilot-instructions.md` Works
 
-`chat.instructionsFilesLocations` registers the file as an always-on instructions file for every Copilot chat. VS Code lists it to the agent, but the agent may not read the full contents unless the file is open or it chooses to load it. To guarantee it is read, ask your agent to create a user memory named `session-start.md` with the contents of `helpers/session-start.md`, if your setup supports user memory. A fresh chat session is required after first configuring the setting.
+The setup script links `~/.copilot/instructions` to this repo's `instructions/` folder — the harness's native user-scope instructions location. User scope means the instructions apply to every Copilot session on the machine, in any workspace, with no per-workspace settings. The agent is told the file exists but may not read the full contents unless it chooses to load it. The `session-start` skill instructs the agent to read it on the first turn of every session. A fresh chat session is required after first running the setup script.
 
 ---
 
@@ -142,9 +141,13 @@ Clone this repo and add it as a folder in your `.code-workspace` file:
 }
 ```
 
-### 2. Add workspace settings
+### 2. Run the setup script
 
-Copy the three `chat.*` settings above into the `"settings"` block of your workspace file, updating the paths to match your local clone location. Local skills are not tracked by this repo, so adding them will not show as changes.
+```bash
+~/Websites/agents/helpers/setup-copilot-skills.sh
+```
+
+This creates the `~/.copilot/` symlinks described in [Copilot Harness Setup](#copilot-harness-setup). Re-run it any time — it is idempotent. If your clone lives somewhere other than `~/Websites/`, set the path environment variables documented in the script header.
 
 ### 3. Create `local/` directories
 
@@ -154,7 +157,7 @@ mkdir -p ~/Websites/agents/local/pull-requests
 mkdir -p ~/Websites/agents/local/plans
 ```
 
-### 4. Add local skills
+### 4. Add local private skills
 
 Create a skill folder per topic or project in `local/skills/`. Copy `local/skills/_template/PRIVATE-SKILL-template.md` into `local/skills/<skill-name>/SKILL.md` and adapt it for a project or any other private skill. Each becomes a `/slash-command` unless `user-invocable: false`:
 
@@ -169,7 +172,7 @@ This repo is public, so `local/skills/` can be its own separate private git repo
 The `agents` repo is identical on every machine. Only `local/` content differs:
 - Add local skills for that machine's projects
 - Add local domain knowledge skills relevant to that machine's work
-- Workspace and profile settings point to the same `~/Websites/agents/` path
+- The setup script's symlinks point at that machine's clone path (override via environment variables if it differs)
 
 ---
 
