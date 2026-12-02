@@ -1,5 +1,0 @@
-# Copy and rename this file to local/setup-copilot-skills.conf and customize it for your machine
-#
-# Machine-specific skill repos for setup-copilot-skills.sh (sourced, not executed).
-# One link_skill_group call per repo: <link path under ~/.copilot> <source skills dir>
-link_skill_group skills/my-group/skills "$HOME/path/to/my-group/skills"

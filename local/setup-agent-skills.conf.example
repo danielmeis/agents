@@ -1,0 +1,12 @@
+# Copy to local/setup-agent-skills.conf and customize it for your machine.
+#
+# Sourced (not executed) by helpers/setup-agent-skills.sh, so variables defined here share
+# the script's scope — use your own names and never reassign AGENTS_* or LOCAL_* variables.
+#
+# One call per repo: link_skill_repo <group> <source skills dir>
+# creates ~/.agents/skills/<group>/skills -> <source skills dir>.
+MY_GROUP_SKILLS="$HOME/Repos/my-custom-skills/skills"
+
+link_skill_repo my-group "$MY_GROUP_SKILLS"
+
+# Result: "~/.agents/skills/my-group/skills -> ~/Repos/my-custom-skills/skills"

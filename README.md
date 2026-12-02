@@ -24,7 +24,7 @@ agents/
 │   └── copilot-instructions.md        # Always-on base rules, registered as an instructions file
 ├── helpers/
 │   ├── session-start.md               # Example user-memory note that makes the agent read the instructions first
-│   └── setup-copilot-skills.sh        # Symlinks skills + instructions into ~/.copilot/ for the Copilot harness
+│   └── setup-agent-skills.sh          # Symlinks skills + instructions into ~/.agents/ for any Agent Skills harness
 ├── skills/                            # Shared skills — synced across machines via git (each folder holds a SKILL.md)
 │   ├── _template/
 │   │   └── SKILL-template.md          # Starter template for new skills
@@ -54,7 +54,7 @@ agents/
 └── local/                             # GITIGNORED — machine-specific; only local/skills/_template/ and the .conf.example are tracked
     ├── plans/                         # Ephemeral execution plans
     ├── pull-requests/                 # Saved PR drafts
-    ├── setup-copilot-skills.conf.example  # Copy to setup-copilot-skills.conf and add your extra skill repos
+    ├── setup-agent-skills.conf.example  # Copy to setup-agent-skills.conf and add your extra skill repos
     └── skills/                        # Local skills — private to this machine
         ├── _template/
         │   └── PRIVATE-SKILL-template.md  # Starter template for private skills (project or otherwise)
@@ -91,29 +91,34 @@ Everything is a skill (`skills/my-skill/SKILL.md`). Prompt files (`*.prompt.md`)
 
 ---
 
-## Copilot Harness Setup
+## Agent Skills Setup
 
-The VS Code Local agent harness is deprecated and will be removed by **February 2027** ([migration guide](https://code.visualstudio.com/docs/agent-customization/migrate-customizations#_move-customizations-from-configured-locations)). The Copilot harness discovers customizations natively from `~/.copilot/` — the old `chat.agentSkillsLocations` and `chat.instructionsFilesLocations` settings are no longer needed and this repo no longer uses them.
+The VS Code Local agent harness is deprecated and will be removed by **February 2027** ([migration guide](https://code.visualstudio.com/docs/agent-customization/migrate-customizations#_move-customizations-from-configured-locations)). Skills are linked into `~/.agents/skills/`, the harness-neutral personal skills location read by Copilot (CLI and VS Code), Codex, and other [Agent Skills](https://agentskills.io) harnesses — so the same setup works regardless of the harness or IDE in use. The old `chat.agentSkillsLocations` and `chat.instructionsFilesLocations` settings are no longer needed and this repo no longer uses them.
 
 Run the setup script to wire everything up:
 
 ```bash
-helpers/setup-copilot-skills.sh
+helpers/setup-agent-skills.sh
 ```
 
 It creates one directory symlink per source root, mirroring the repo layout inside the harness's native locations:
 
 ```
-~/.copilot/instructions                 -> ~/Websites/agents/instructions
-~/.copilot/skills/agents/skills        -> ~/Websites/agents/skills
-~/.copilot/skills/agents/local/skills  -> ~/Websites/agents/local/skills
+~/.agents/instructions               -> ~/Websites/agents/instructions
+~/.copilot/instructions              -> ~/Websites/agents/instructions
+~/.agents/skills/agents/skills       -> ~/Websites/agents/skills
+~/.agents/skills/agents/local/skills -> ~/Websites/agents/local/skills
 ```
 
-Because the links are directory-level, `git pull` is the entire update workflow — skills added, removed, or renamed in the repo appear automatically in the next Copilot session, with no re-sync step. The script is idempotent: re-running it updates existing symlinks in place (`ln -sfn`) and never overwrites anything that is not a symlink, so hand-installed skills are safe.
+Because the links are directory-level, `git pull` is the entire update workflow — skills added, removed, or renamed in the repo appear automatically in the next agent session, with no re-sync step. The script is idempotent: re-running it updates existing symlinks in place (`ln -sfn`) and never overwrites anything that is not a symlink, so hand-installed skills are safe.
 
-Paths can be overridden per machine via environment variables (`COPILOT_DIR`, `AGENTS_INSTRUCTIONS`, `AGENTS_SKILLS`, `LOCAL_SKILLS`); defaults derive from the script's own location, so any clone path works. Additional personal skill repos go in `local/setup-copilot-skills.conf` (gitignored) — copy `local/setup-copilot-skills.conf.example` to that name and add one `link_skill_group` call per repo, linking it under its own group such as `~/.copilot/skills/<group>/skills`.
+Paths can be overridden per machine via environment variables (`AGENTS_DIR`, `COPILOT_DIR`, `AGENTS_INSTRUCTIONS`, `AGENTS_SKILLS`, `LOCAL_SKILLS`, `LOCAL_CONF`); defaults derive from the script's own location, so any clone path works. Additional personal skill repos go in `local/setup-agent-skills.conf` (gitignored) — copy `local/setup-agent-skills.conf.example` to that name and add one `link_skill_repo <group> <skills dir>` call per repo, which links it as `~/.agents/skills/<group>/skills`.
 
-Note: `~/.copilot/agents/` is reserved by the harness for custom agent files (`*.agent.md`) — do not place skills there. This repo does not ship any custom agents yet.
+Migrating from the older `~/.copilot/` layout: the script does not remove old links. Delete the symlinks under `~/.copilot/skills/` by hand, otherwise Copilot discovers every skill twice. `~/.copilot/instructions` is the exception: the script now recreates it on purpose, because Copilot still warns about migrating from it while `~/.agents/instructions` is not yet recognized. Both links point at the same folder, so the instructions may load twice (once natively, once via `session-start`); this is harmless and transitional.
+
+Note: Claude Code only discovers skills one level deep (`~/.claude/skills/<name>/SKILL.md`), so the nested group layout is not picked up there.
+
+Note: `~/.copilot/agents/` is reserved by the Copilot harness for custom agent files (`*.agent.md`) — do not place skills there. This repo does not ship any custom agents yet.
 
 ### Verify the migration
 
@@ -123,7 +128,7 @@ In VS Code, run **Chat: Open Customizations** from the Command Palette and check
 
 ## How `instructions/copilot-instructions.md` Works
 
-The setup script links `~/.copilot/instructions` to this repo's `instructions/` folder — the harness's native user-scope instructions location. User scope means the instructions apply to every Copilot session on the machine, in any workspace, with no per-workspace settings. The agent is told the file exists but may not read the full contents unless it chooses to load it. The `session-start` skill instructs the agent to read it on the first turn of every session. A fresh chat session is required after first running the setup script.
+The setup script links `~/.agents/instructions` (and, transitionally, `~/.copilot/instructions`) to this repo's `instructions/` folder. The `~/.agents` location is not auto-discovered by any harness, so the instructions are loaded through the `session-start` skill, which reads `~/.agents/instructions/copilot-instructions.md` by explicit path on the first turn of every session. This keeps the instructions harness-neutral and applies them in any workspace with no per-workspace settings. A fresh chat session is required after first running the setup script.
 
 ---
 
@@ -144,10 +149,10 @@ Clone this repo and add it as a folder in your `.code-workspace` file:
 ### 2. Run the setup script
 
 ```bash
-~/Websites/agents/helpers/setup-copilot-skills.sh
+~/Websites/agents/helpers/setup-agent-skills.sh
 ```
 
-This creates the `~/.copilot/` symlinks described in [Copilot Harness Setup](#copilot-harness-setup). Re-run it any time — it is idempotent. If your clone lives somewhere other than `~/Websites/`, set the path environment variables documented in the script header.
+This creates the `~/.agents/` symlinks described in [Agent Skills Setup](#agent-skills-setup). Re-run it any time — it is idempotent. If your clone lives somewhere other than `~/Websites/`, set the path environment variables documented in the script header.
 
 ### 3. Create `local/` directories
 
