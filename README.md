@@ -95,6 +95,13 @@ Everything is a skill (`skills/my-skill/SKILL.md`). Prompt files (`*.prompt.md`)
 
 The VS Code Local agent harness is deprecated and will be removed by **February 2027** ([migration guide](https://code.visualstudio.com/docs/agent-customization/migrate-customizations#_move-customizations-from-configured-locations)). Skills are linked into `~/.agents/skills/`, the harness-neutral personal skills location read by Copilot (CLI and VS Code), Codex, and other [Agent Skills](https://agentskills.io) harnesses — so the same setup works regardless of the harness or IDE in use. The old `chat.agentSkillsLocations` and `chat.instructionsFilesLocations` settings are no longer needed and this repo no longer uses them.
 
+**Critical: adjust the paths to point to the agents repo.**
+
+"chat.agentSkillsLocations": {
+    "~/Websites/agents/skills": true,
+    "~/Websites/agents/local/skills": true
+},
+
 Run the setup script to wire everything up:
 
 ```bash
