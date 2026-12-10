@@ -134,14 +134,26 @@ Evaluate code across four dimensions:
 
 #### Security
 
-- Input validation and sanitization
-- Authentication and authorization
-- Session management
-- Rate limiting
-- CORS and CSP configuration
-- Sensitive data handling
-- Environment variable usage
-- Dependency vulnerabilities
+**Trigger:** Apply this section when the diff touches a trust boundary: routes, AJAX or form handlers, auth or sessions, uploads, outbound HTTP, SQL with variables, output of user or ACF data, post/article/feed/search/api responses, caching, dependencies, CI workflows, or secrets. If none apply, report "Security: N/A, no trust boundary touched" and omit the rest of the template's Security section.
+
+**Method:**
+- Load the `security-best-practices` skill if it is installed and follow its Review Mode. Use its Red Flags and Verification as the checklist, plus the relevant reference file.
+- If it is not installed, use the fallback checklist below.
+- Read **removed** lines as closely as added ones. A deleted capability check, nonce, or validator, a weakened schema, a widened CORS list, or a permission callback changed to always-true is a regression.
+- Trace input from source to sink across files and callers, not only within the diff.
+- Check that denied paths (unauthorized, wrong owner, invalid input) have tests.
+- Run `npm audit` or `composer audit` when dependencies changed. Do not judge dependency safety by eye.
+- Grade each finding Critical, High, Medium, or Low. List anything you could not verify.
+
+**Fallback checklist (only when the skill is unavailable):**
+- Input validation at the boundary, and output escaping for the context
+- Authentication, plus per-resource authorization (IDOR) and CSRF on state changes
+- Mass assignment, and response fields shaped by an allowlist
+- Secrets in the diff or untracked files, and sensitive data in logs or telemetry
+- SSRF, open redirects, file uploads, XML and deserialization
+- Rate limiting, CORS and CSP changes, session and token handling
+- Gated (paywalled) content exposed through any route, and personalized responses in shared caches
+- Dependency, lockfile, and CI workflow changes
 
 #### Maintainability
 
@@ -287,13 +299,18 @@ Format feedback clearly with ratings and actionable recommendations:
 - [Key strengths]
 - [Areas for improvement if any]
 
-### ✅ Security - [RATING]
-**Implemented Protections:**
-- ✅ [Security measure 1]
-- ✅ [Security measure 2]
+### ✅ Security - [RATING or N/A]
+_If no trust boundary was touched, write "N/A, no trust boundary touched" and omit the rest of this section._
 
-**⚠️ Recommendations:**
-- [Specific security enhancement with code example]
+**Findings (by severity):**
+- 🔴 Critical / 🟠 High / 🟡 Medium / 🔵 Low: [file:line] [issue], [impact], [fix with code example]
+- 🛑 Needs developer sign-off: [auth/session, CORS/CSP, upload, public route, scope or role change, etc.]
+
+**Verified in this diff:**
+- ✅ [Protection actually present in the changed code]
+
+**Not verified:**
+- [Callers, config, or behavior outside the diff that could not be checked]
 
 ### ✅ Maintainability - [RATING]
 - [Assessment summary]
@@ -374,7 +391,7 @@ Ticket numbers are always in the format `PROD-12345` (case-insensitive on input,
 
 - Developer implemented authentication or authorization
 - Needs security-specific assessment
-- Agent reviews with emphasis on security dimension
+- Agent reviews with emphasis on security dimension, loading `security-best-practices` and its relevant references
 
 ### Scenario 4: Post-Implementation Validation
 
@@ -394,4 +411,4 @@ Once the review is complete:
 
 ---
 
-*Last Updated: 2026-12-09*
+*Last Updated: 2026-12-10*

@@ -30,6 +30,11 @@ Use when writing or reviewing plugin, theme, block, AJAX, or REST code. For plug
 - Use `$wpdb->esc_like()` for `LIKE` patterns.
 - Prefer core APIs (`WP_Query`, `get_posts`, `update_post_meta`) over raw SQL.
 
+## Outbound requests and redirects
+
+- Use `wp_safe_remote_get()` / `wp_safe_remote_post()` instead of `wp_remote_get()` / `wp_remote_post()` when the URL is influenced by a user or third-party data. The safe variants reject private and loopback hosts, but still allowlist hosts yourself.
+- Use `wp_safe_redirect()` for any redirect target that comes from a request, and call `exit` after it.
+
 ## Files and uploads
 
 - Use WordPress APIs (`wp_handle_upload`, `wp_check_filetype_and_ext`) and an allowlist of MIME types. The file extension alone proves nothing.
@@ -40,3 +45,5 @@ Use when writing or reviewing plugin, theme, block, AJAX, or REST code. For plug
 - Do not expose usernames or user IDs via public REST routes or author archives unless intended.
 - Do not print `WP_DEBUG` output, stack traces, or filesystem paths in production.
 - Direct-access guard at the top of PHP files that should not run standalone: `defined( 'ABSPATH' ) || exit;`.
+
+*Last Updated: 2026-12-10*

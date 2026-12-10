@@ -37,12 +37,19 @@ agents/
 │   ├── redis/
 │   ├── release-notes/                 # /release-notes (task skill)
 │   ├── security-best-practices/
+│   │   ├── SKILL.md                   # Always / Ask First / Never rules, plus a Review Mode used by /code-review
+│   │   └── references/                # Opened on demand by topic
+│   │       ├── api.md                 # HTTP/REST, tokens, webhooks, uploads, SSRF, redirects, XML, supply chain, logging
+│   │       ├── client-apps.md         # Native and hybrid apps (iOS, Android, React Native) and the API they call
+│   │       ├── gated-content-and-caching.md  # Entitlement leaks, shared-cache and Vary issues, feeds
+│   │       └── wordpress.md           # Plugins, themes, blocks, AJAX, REST routes
 │   ├── session-start/                 # Auto-loaded on the first turn of a session (reads instructions, loads grill-me)
 │   ├── socketio/
 │   ├── ticket-writing/                # /ticket-writing (task skill)
 │   ├── typescript/
 │   ├── wordpress/
 │   ├── wordpress-router/
+│   ├── wp-abilities-api/
 │   ├── wp-block-development/
 │   ├── wp-block-themes/
 │   ├── wp-patterns/
@@ -192,7 +199,7 @@ The `agents` repo is identical on every machine. Only `local/` content differs:
 
 | Command | Argument | Purpose |
 |---|---|---|
-| `/code-review` | Ticket and short description, plus `uncommitted`, `last N commits`, or `startHash..endHash` | Review work for security, code quality, and best practices |
+| `/code-review` | Ticket and short description, plus `uncommitted`, `last N commits`, or `startHash..endHash` | Review work for security (loads `security-best-practices` when a trust boundary is touched), code quality, and best practices |
 | `/pull-request` | `[ticket-number]` | Write a PR from actual git commits |
 | `/ticket-writing` | Describe the bug or enhancement in your own words | Write a ticket as Project Manager, Product Owner, or QA |
 | `/release-notes` | Jira subdomain or full Atlassian URL | Format GitHub release notes |
@@ -203,6 +210,6 @@ Each task skill takes its input as text after the command; the `argument-hint` i
 
 ## Third-Party Content
 
-The `wordpress-router` and `wp-*` skills (`wp-block-development`, `wp-block-themes`, `wp-patterns`, `wp-performance`, `wp-plugin-development`, `wp-plugin-directory-guidelines`, `wp-rest-api`, `wp-wpcli-and-ops`) come from [WordPress/agent-skills](https://github.com/WordPress/agent-skills), which is licensed GPL-2.0-or-later. They are not covered by this repo's MIT license. Everything else is under this repo's [LICENSE](LICENSE).
+The `wordpress-router` and `wp-*` skills (`wp-abilities-api`, `wp-block-development`, `wp-block-themes`, `wp-patterns`, `wp-performance`, `wp-plugin-development`, `wp-plugin-directory-guidelines`, `wp-rest-api`, `wp-wpcli-and-ops`) come from [WordPress/agent-skills](https://github.com/WordPress/agent-skills), which is licensed GPL-2.0-or-later. They are not covered by this repo's MIT license. Everything else is under this repo's [LICENSE](LICENSE).
 
-*Last Updated: 2026-11-25*
+*Last Updated: 2026-12-10*

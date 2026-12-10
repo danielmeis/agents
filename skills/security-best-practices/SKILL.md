@@ -6,13 +6,15 @@ description: >
   reviewing REST/HTTP endpoints, WordPress hooks, AJAX handlers, or block and
   field output; authentication, sessions, tokens, or permission checks;
   per-resource authorization; database queries; form handlers; file uploads;
-  webhooks or third-party API calls; CORS, rate limiting, or secrets. Trigger
+  webhooks or third-party API calls; CORS, rate limiting, or secrets;
+  gated content, caching of personalized responses, feeds, native or hybrid
+  app deep links and token storage, dependency or CI changes. Trigger
   even when the user doesn't say "security," e.g. "add a login route,"
   "add an endpoint," "save this upload," "register a REST route," "handle this
   webhook," or "review this PR."
 ---
 
-**FIRST ACTION:** Say “Loading Security Best Practices skill.”
+**FIRST ACTION:** Say “Loading Security Best Practices skill.” (Skip this when another skill, such as `code-review`, loaded you. See Review Mode.)
 
 # Security Best Practices
 
@@ -21,7 +23,22 @@ Rules for code that crosses a trust boundary. This skill covers decisions agents
 Open a reference only when you reach that code:
 
 - [references/wordpress.md](references/wordpress.md): WordPress plugins, themes, blocks, AJAX, REST routes.
-- [references/api.md](references/api.md): HTTP/REST APIs, webhooks, tokens, uploads, outbound requests.
+- [references/api.md](references/api.md): HTTP/REST APIs, webhooks, tokens, uploads, outbound requests, redirects, XML and deserialization, supply chain and CI, non-HTTP entry points.
+- [references/gated-content-and-caching.md](references/gated-content-and-caching.md): entitlement leaks, caching of gated or personalized responses, feeds, third-party scripts.
+- [references/client-apps.md](references/client-apps.md): native and hybrid apps (iOS, Android, React Native), the API they call, token storage, deep links, WebViews.
+
+## Review Mode
+
+When loaded by a review (for example `code-review`) rather than for writing code:
+
+- Do not announce the skill load.
+- Treat Red Flags and Verification as the checklist, and report each hit as a finding with file and line, a severity (Critical, High, Medium, Low), and the fix.
+- Treat **Ask First** items as findings marked "needs developer sign-off". Do not pause the review to wait for approval.
+- Read removed lines as closely as added ones. A deleted permission check, nonce, or validator, a weakened schema, a widened CORS list, or a `permission_callback` changed to always-true is a regression.
+- Trace input from source to sink across files and callers, not only within the diff.
+- Check that the denied paths (unauthorized, wrong owner, invalid input) have tests, not only the happy path.
+- State what you could not verify, such as a caller outside the diff or behavior behind a cache.
+- If nothing in the diff crosses a trust boundary, say so. Do not list protections that exist elsewhere.
 
 ## Always Do
 
@@ -67,6 +84,12 @@ State what changes, the risk, and the safer alternative, then wait.
 - A rate limiter held in process memory behind more than one instance
 - Secrets in source, `.env` files, or example config that contains real values
 - Raw user HTML or field output printed unescaped
+- Gated (paywalled or subscriber) content returned by a REST, feed, search, or app API endpoint without an entitlement check
+- A personalized or gated response served through a shared cache or CDN without a cache key or `Vary` that separates users
+- A redirect target taken from a request parameter without an allowlist
+- XML, feed, or serialized input parsed with external entities enabled, or passed to `unserialize`
+- A new dependency with install scripts, a lockfile change with no matching manifest change, or a CI workflow that widens `permissions` or uses `pull_request_target`
+- User IDs, emails, or tokens sent to analytics, ad targeting, or logs
 
 ## Verification
 
@@ -78,7 +101,8 @@ Before saying the work is done:
 - [ ] Errors to the client are generic; details are logged server-side
 - [ ] Rate limits and size caps exist on public and authentication endpoints
 - [ ] No secrets in the diff (`git diff` and untracked files)
-- [ ] New dependencies were checked for advisories and pinned
+- [ ] New dependencies were checked for advisories (`npm audit`, `composer audit`) and pinned
+- [ ] Gated content and personalized responses are not exposed through any alternate route (REST, feed, search, app API) or shared cache
 - [ ] Anything under Ask First was raised with the developer
 
-*Last Updated: 2026-12-09*
+*Last Updated: 2026-12-10*

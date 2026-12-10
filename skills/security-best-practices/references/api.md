@@ -54,8 +54,30 @@ Use when building or reviewing HTTP/REST endpoints, webhooks, token handling, up
 
 - Allowlist MIME types, cap size, verify content (magic bytes) when it matters, generate the stored filename, and store outside the web root or in object storage with private access.
 
+## Redirects
+
+- Redirect only to an allowlisted host or a relative path. Check login, logout, and paywall return-URL parameters. In WordPress use `wp_safe_redirect()`.
+
+## XML and deserialization
+
+- Parse XML and feeds with external entities and DTD loading disabled. Cap document size and nesting depth.
+- Never call `unserialize()` on data that crossed a trust boundary; use JSON. Avoid `eval`, `extract`, and `include` with variable paths.
+- Bound regexes applied to user input to avoid catastrophic backtracking.
+
+## Non-HTTP entry points
+
+- Treat WP-CLI arguments, cron and queue payloads (Action Scheduler, SQS), and webhook-triggered jobs as untrusted input. Validate them and re-check authorization instead of assuming the enqueuer was trusted.
+
+## Supply chain and CI
+
+- Review lockfile diffs. A lockfile change with no manifest change, a new package with `postinstall` scripts, or a near-miss package name is a finding.
+- In GitHub Actions, pin third-party actions to a commit SHA, set least-privilege `permissions`, and avoid `pull_request_target` with untrusted checkouts. Never echo secrets into logs.
+
 ## Logging and errors
 
 - Log authentication failures, authorization denials, and administrative actions with a request ID.
 - Never log secrets, tokens, or full personal or payment data.
+- Do not send emails, user IDs, subscription details, or push tokens as analytics parameters or ad targeting values. Trackers and ad personalization must respect the consent state (GDPR, CCPA/CPRA).
 - Error bodies are generic and use a consistent shape; internals go to server logs only.
+
+*Last Updated: 2026-12-10*
