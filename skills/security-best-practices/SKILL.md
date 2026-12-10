@@ -1,116 +1,84 @@
 ---
 name: security-best-practices
 description: >
-  Use this skill when writing or reviewing code that handles user input, API
-  endpoints, authentication/session/token logic, database queries, file
-  uploads, secrets or credentials, or renders user-generated content —
-  covering input validation, auth, SQL injection, XSS, CSRF, API security,
-  rate limiting, and dependency vulnerabilities. Trigger even when the user
-  doesn't say "security" explicitly, e.g. "add a login route," "build a
-  signup form," "save this uploaded file," "call this third-party API," or
-  "review this PR for issues."
+  Security decision rules for web and API code: what to do always, what to
+  ask the developer about first, and what never to do. Use when writing or
+  reviewing REST/HTTP endpoints, WordPress hooks, AJAX handlers, or block and
+  field output; authentication, sessions, tokens, or permission checks;
+  per-resource authorization; database queries; form handlers; file uploads;
+  webhooks or third-party API calls; CORS, rate limiting, or secrets. Trigger
+  even when the user doesn't say "security," e.g. "add a login route,"
+  "add an endpoint," "save this upload," "register a REST route," "handle this
+  webhook," or "review this PR."
 ---
 
 **FIRST ACTION:** Say “Loading Security Best Practices skill.”
 
 # Security Best Practices
 
-Apply these security principles when developing backend services, microservices, and any code handling sensitive data or external inputs such as user input or internal/third-party APIs.
+Rules for code that crosses a trust boundary. This skill covers decisions agents tend to skip; it does not restate textbook hardening (parameterized queries, output escaping, password hashing, HTTPS), which still applies.
 
-## Input Validation and Sanitization
+Open a reference only when you reach that code:
 
-- Apply input validation and sanitization rigorously, especially on inputs from external sources
-- Validate all user inputs at the boundary of your application
-- Use allowlists over denylists when validating input
-- Sanitize data before storing or displaying to prevent injection attacks
-- Implement strict type checking and schema validation
+- [references/wordpress.md](references/wordpress.md): WordPress plugins, themes, blocks, AJAX, REST routes.
+- [references/api.md](references/api.md): HTTP/REST APIs, webhooks, tokens, uploads, outbound requests.
 
-## Authentication and Authorization
+## Always Do
 
-- Use secure defaults for JWT, cookies, and configuration settings
-- Implement proper token expiration and refresh mechanisms
-- Store secrets securely using environment variables or secret management services
-- Never hardcode credentials or API keys in source code
-- Use secure password hashing algorithms (bcrypt, Argon2)
+- Treat every value from a request, webhook, third-party API, or another process as hostile. Validate it at the boundary against an allowlisted schema, and use only the parsed value afterward.
+- Check authorization on every request for the specific resource: the caller must own it or be explicitly permitted. Authentication alone is not enough.
+- Pair every state-changing endpoint with both a CSRF defense (nonce or SameSite cookie) and a permission check. A nonce is not authorization.
+- Read explicit fields from input. Never pass a whole request body or `$_POST` into a model, query, or option update (mass assignment).
+- Escape or encode at output, with the function that matches the context.
+- Return generic errors to clients; log details server-side without secrets or personal data.
+- Back rate limits with a shared store once more than one process serves traffic. In-process counters multiply the limit by the number of instances.
+- Put timeouts and a size cap on every outbound call and every inbound body.
 
-## Permission Boundaries
+## Ask First (Requires Developer Approval)
 
-- Isolate sensitive operations with clear permission boundaries
-- Apply the principle of least privilege throughout the system
-- Implement role-based access control (RBAC) where appropriate
-- Audit and log access to sensitive resources
-- Use separate service accounts for different components
+- Adding or changing an authentication or session flow
+- Changing CORS, CSP, or other security headers
+- Adding a file upload handler
+- Storing a new category of sensitive data (personal, payment, credentials)
+- Adding an outbound integration that fetches URLs a user can influence
+- Registering a public (unauthenticated) route or AJAX action
+- Granting or widening roles, capabilities, or API scopes
+- Changing rate limits or throttling
 
-## Resilience and Protection
+State what changes, the risk, and the safer alternative, then wait.
 
-- Implement retries, exponential backoff, and timeouts on all external calls
-- Deploy circuit breakers and rate limiting for service protection
-- Consider distributed rate-limiting to prevent abuse across services (e.g., using Redis)
-- Implement request throttling to prevent denial of service
-- Use connection pooling with appropriate limits
+## Never Do
 
-## Secure Configuration
+- Never commit secrets, or log tokens, passwords, or full payment data. If a secret reached a remote, rotate it first, then purge history.
+- Never rely on client-side validation, hidden fields, or a role claim in a client-supplied token as a security boundary.
+- Never leave a route's permission check as an always-true placeholder.
+- Never build SQL, shell commands, or file paths from input strings.
+- Never store auth tokens in client-accessible storage when a `httpOnly` cookie will do.
+- Never expose stack traces, internal IDs, or sensitive fields in responses.
+- Never use a wildcard CORS origin together with credentials.
 
-- Use HTTPS/TLS for all network communications
-- Configure secure HTTP headers (HSTS, CSP, X-Frame-Options)
-- Disable verbose error messages in production
-- Keep dependencies updated and scan for vulnerabilities
-- Use secure defaults and fail securely
+## Red Flags
 
-## Error Handling
+- A public route, AJAX action, or webhook with no authentication, signature check, or permission check
+- A handler that checks a nonce or login but not whether the user may act on that specific record
+- A resource ID taken from the request and used without an ownership check
+- A full request body spread into an update call
+- A server-side fetch of a user-supplied URL with no host allowlist
+- A rate limiter held in process memory behind more than one instance
+- Secrets in source, `.env` files, or example config that contains real values
+- Raw user HTML or field output printed unescaped
 
-- Implement comprehensive error handling throughout the application
-- Never expose stack traces or internal details to end users
-- Log security-relevant events with appropriate detail
-- Propagate context appropriately for debugging while maintaining security
-- Handle authentication and authorization failures gracefully
+## Verification
 
-## Secrets Management
+Before saying the work is done:
 
-- Use environment variables or dedicated secrets managers
-- Rotate credentials and keys regularly
-- Implement proper key management practices
-- Avoid logging sensitive information
-- Use encryption at rest for sensitive data storage
+- [ ] Every new route or handler has an authentication or signature check, a permission check, and a per-resource check where applicable
+- [ ] Input is validated against a schema at the boundary; unknown fields are rejected or ignored
+- [ ] Output is escaped for its context
+- [ ] Errors to the client are generic; details are logged server-side
+- [ ] Rate limits and size caps exist on public and authentication endpoints
+- [ ] No secrets in the diff (`git diff` and untracked files)
+- [ ] New dependencies were checked for advisories and pinned
+- [ ] Anything under Ask First was raised with the developer
 
-## SQL Injection Prevention
-
-- Use parameterized queries or prepared statements
-- Never concatenate user input into SQL queries
-- Use ORM features that automatically escape values
-- Validate and sanitize all database inputs
-- Limit database user permissions
-
-## Cross-Site Scripting (XSS) Prevention
-
-- Escape all output rendered in HTML
-- Use Content Security Policy headers
-- Sanitize user-generated content before display
-- Use framework-provided escaping functions
-- Avoid innerHTML and similar dangerous APIs
-
-## Cross-Site Request Forgery (CSRF) Prevention
-
-- Implement CSRF tokens for state-changing operations
-- Verify origin and referer headers
-- Use SameSite cookie attribute
-- Require re-authentication for sensitive actions
-- Implement proper session management
-
-## API Security
-
-- Implement API authentication (JWT, API keys, OAuth)
-- Use rate limiting to prevent abuse
-- Validate request content types
-- Implement request size limits
-- Log API access for auditing
-
-## Dependency Security
-
-- Regularly audit dependencies for vulnerabilities
-- Use lockfiles to ensure consistent versions
-- Remove unused dependencies
-- Monitor security advisories for your stack
-- Implement automated vulnerability scanning in CI/CD
-
-*Last Updated: 2026-08-27*
+*Last Updated: 2026-12-09*
