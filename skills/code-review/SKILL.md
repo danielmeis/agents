@@ -91,23 +91,29 @@ When performing a code review, the agent should:
 - Use `git log --oneline -X` to see recent commits
 - Use `git diff` to view uncommitted changes
 - Use `git show --stat <commit>` to see files changed in specific commits
+- Include untracked files in uncommitted reviews: `git ls-files --others --exclude-standard` (`git diff` does not show new files)
+- For a whole branch, diff against the merge-base: `git diff --merge-base <base-ref>` and `git log <base-ref>..HEAD --oneline`
+- **Validate before reviewing:** confirm any ref resolves (`git rev-parse <ref>`) and the diff is non-empty. If not, stop and tell the user instead of producing an empty review.
 
-**Note:** If reviewing a teammate's branch, commits may include upstream merges from main 
-that are unrelated to the ticket. Focus only on commits authored for this ticket — 
-use `git log --oneline --author` or inspect commit messages to filter by ticket number.
+**Note:** If reviewing a teammate's branch, commits may include upstream merges from main that are unrelated to the ticket. The merge-base diff removes most of that noise. Otherwise, focus only on commits authored for this ticket by inspecting commit messages or using `git log --oneline --author`.
 
 ### 2. Review All Changed Files
 
 - Read complete changed files (not just diffs when possible)
 - Understand context and integration with existing code
 - Check for patterns, consistency, and architecture decisions
+- **Load the repo's documented standards first.** Look for `CODING_STANDARDS.md`, `AGENTS.md`, and the workspace `copilot-instructions.md`. When a change violates a documented rule, cite the file and the rule. A documented repo standard always wins over the generic checklists below.
+- Skip anything tooling already enforces (ESLint, Prettier, phpcs) unless the tooling is failing or bypassed. Mention it only if the fresh verification run in step 3 reports it.
+- For very large diffs, an optional approach is to review per area (e.g. one sub-agent per top-level directory) and aggregate. Default to a single pass so context stays shared.
 
 ### 3. Verify Requirements Coverage Against the Ticket
 
 **CRITICAL: Don't just assess code quality in the abstract — verify the code actually does what the ticket asked for.**
 
+- Find the spec in this order: the ticket (Jira description, linked doc), issue references in commit messages, a path the user passed, then a spec file under `docs/`, `specs/`, or `.scratch/` matching the branch or feature. If none is found, ask the user once; if there is no spec, state "no spec available" in the report and review standards and quality only. Never infer requirements.
 - If the ticket has a written spec (e.g. an Acceptance Criteria/Implementation Notes/Verification list in a tickets.md, Jira description, or linked doc), read it and check the delivered code against **every** bullet, not just the ones the user highlighted.
 - Flag anything in the spec that the diff doesn't actually address, even if unrelated to the four quality dimensions below.
+- **Note incidental changes (loosely).** Fixing a nearby bug or cleaning up an area while already working in it is normal and welcome here. Report such changes as informational (ℹ️), not as scope-creep failures. Escalate only when the unrelated change is large, risky, untested, or hard to separate from the ticket in review.
 - **Distrust existing checkboxes/status markers.** If the ticket doc itself already claims an item is done (e.g. `- [x] Manual sandbox test ...`), re-verify it against the actual diff/commit — don't take a pre-existing checkmark at face value. A checkbox marked done next to prose admitting it wasn't done (e.g. "not yet exercised in this session") is itself a finding to report, not something to silently trust.
 - Re-run the project's own verification commands (`npm run check`, `npm test`, `npm run build`, etc.) against the actual commits/branch under review rather than trusting a stale "all pass" claim written at implementation time — formatting/lint state can drift after the fact (e.g. an editor auto-formatter reformatting a file post-verification, then getting committed) and only a fresh run catches it.
 - Report gaps as their own "Requirements Coverage" section (see template below), separate from the four quality dimensions — a fully covered, well-implemented requirement is still a code quality problem if it's badly written, and a beautifully written implementation is still incomplete if it skips part of the spec.
@@ -246,6 +252,18 @@ Evaluate code across four dimensions:
 - ⚠️ Missing `post_status` filters on post queries
 - ⚠️ Batch operations without size limits
 
+#### Design Smells (Judgement Calls)
+
+A short baseline of design smells (after Fowler, _Refactoring_) to check in the diff when the repo documents nothing on the topic. Every item is a labelled judgement call ("possible Feature Envy"), never a hard violation. A documented repo standard overrides this list, and anything tooling enforces is skipped. Quote the hunk and suggest the fix.
+
+- **Mysterious Name**: a function, variable, or type whose name doesn't reveal what it does or holds. → rename it.
+- **Duplicated Code**: the same logic appears in more than one hunk or file. → extract and share it.
+- **Feature Envy**: a method that uses another object's data more than its own. → move it to the data it uses.
+- **Data Clumps / Primitive Obsession**: the same few fields travel together, or a primitive stands in for a domain concept. → bundle them into a type.
+- **Repeated Switches**: the same `switch`/`if` cascade on one type recurs. → use a shared map or polymorphism.
+- **Shotgun Surgery / Divergent Change**: one change forces scattered edits, or one file changes for unrelated reasons. → regroup by reason to change.
+- **Speculative Generality**: abstractions, parameters, or hooks added for needs the spec doesn't have. → remove them until a real need shows.
+
 ### 5. Provide Structured Feedback
 
 Format feedback clearly with ratings and actionable recommendations:
@@ -257,6 +275,12 @@ Format feedback clearly with ratings and actionable recommendations:
 - ✅ [Ticket requirement fully met] — [where/how]
 - ⚠️ [Ticket requirement partially met or gap found] — [what's missing, and whether it's an acceptable documented deferral or an actual miss]
 - ❌ [Ticket claims done but isn't] — [e.g. a checkbox marked `[x]` contradicted by the diff, prose, or a fresh verification-command run]
+- ℹ️ [Incidental change not in the ticket] — [what was fixed in passing; note only if it needs separate attention]
+- _No spec available_ — [use when no spec was found; requirements coverage skipped]
+
+### 📐 Standards & Design Smells
+- [Violations of documented repo standards, citing file and rule]
+- [Judgement-call smells, labelled as such, with the quoted hunk]
 
 ### ✅ Best Practices - [RATING]
 - [Assessment summary]
@@ -370,4 +394,4 @@ Once the review is complete:
 
 ---
 
-*Last Updated: 2026-10-05*
+*Last Updated: 2026-12-09*
