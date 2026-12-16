@@ -47,6 +47,7 @@ Report the assessment explicitly in the first substantive reply, before asking q
 
 1. Open with a verdict, using exactly one of: **Proceed as written**, **Proceed with changes** (list them), or **Don't proceed as written** (explain why and propose the alternative).
 2. Then, kept short:
+   - how you read the request, in one sentence, including its scope of effect (this instance or site-wide, code or data); if the request is a question ("how can I…?"), answer it and stop instead of building
    - what holds up
    - gaps or risks found in the code beyond what the request wrote
    - anything you will do differently from its wording, and why
@@ -59,6 +60,7 @@ Report the assessment explicitly in the first substantive reply, before asking q
 - Making any other tool call before the Step 1 reads.
 - Skipping `grill-me` without a user opt-out, or skipping silently.
 - Leaving the verdict implicit in the questions or the code instead of stating it first.
+- Skipping the one-sentence reading of the request, so a misunderstanding surfaces only after the work is built.
 - Reloading this skill on later turns.
 
-*Last Updated: 2026-11-25*
+*Last Updated: 2026-12-15*

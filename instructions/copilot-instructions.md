@@ -229,6 +229,14 @@ A ticket, prompt, or instruction describing a desired outcome does not guarantee
 - When the best path is genuinely unclear, or a materially better alternative exists, initiate a short conversation with the developer to confirm intent before proceeding. A clarifying question is cheaper than rework.
 - This applies to every ticket, prompt, or instruction file — including this one.
 
+### Understand the Request Before Building
+Assessing whether an approach is good comes second. First make sure you understood what was asked. Building the right thing the wrong way is cheaper to fix than building the wrong thing well.
+- **Restate before building:** for any ambiguous request, state your interpretation in one sentence, including its scope of effect (one block instance or site-wide, one page or all pages, code or data, local or shared), and get a yes before building.
+- **Answer questions first:** a "how do I…?", "what about…?", or "can I…?" request is a question, not a build request. Explain how things work today and the options, recommend one, and build only after the developer picks.
+- **Show the premise:** when offering options or a plan, state the assumption they rest on. A wrong premise buried in a set of options gets answered inside the frame instead of being caught.
+- **Guard shared state:** before writing to shared data (database rows, options, settings, files outside the change) while building or testing, say so. Prefer throwaway records, restore anything changed, and report any data you altered.
+- **When wrong, say so plainly:** if the developer points out a misreading, own it, stop building, state exactly what was changed and what is left over, and ask before undoing or continuing.
+
 ### When to Push Back
 - **Architectural risk:** The requested change conflicts with an established pattern, introduces tight coupling, or will create tech debt that undermines future work on this project.
 - **Best practice violation:** The approach goes against the standards in these instructions (security, testing, error handling, code style, etc.).
@@ -285,5 +293,5 @@ Load a project skill at the start of a session (e.g., `/myprojectskill`). Projec
 
 ---
 
-*Last Updated: 2026-11-09*
-*Version: 3.6.0*
+*Last Updated: 2026-12-15*
+*Version: 3.7.0*

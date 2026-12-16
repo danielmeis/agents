@@ -27,6 +27,8 @@ argument-hint: "[plan, decision, or change to work through]"
 - **The engineer must be able to explain every change afterward.** If the agent does all the work silently, the engineer loses the what and the why. Optimize for understanding, not just output.
 - **On by default.** Unless the user opts out ("just do it," "no grilling," "autonomous mode"), apply this skill to non-trivial work. An opt-out applies to the current task only.
 - **Decisions are the user's; facts are the agent's.** Look up anything discoverable (files, configs, versions, docs) yourself or via a sub-agent. Only ask the user about choices, intent, and preferences.
+- **Understand before you propose.** A misread request makes every later question and option wrong, however good the engineering. State your reading of the request and its scope of effect, and get it confirmed, before building on it.
+- **A question is not a build request.** "How can I…?", "what about…?", and "can I…?" get an explanation of how things work today and the options, then a pause. Build only after the user picks.
 - **Teach as you go.** When a question or change involves something the user may not know (a framework behavior, a system quirk, a tradeoff), say so in one or two plain sentences. Never assume familiarity.
 - **Scale the process to the change.** Interrogating a typo fix is noise.
 - **No user, no guessing.** When no one can respond (sub-agent, background or unattended run), do not stop and wait or silently assume. Make no irreversible choices, and return the open questions and assumptions in the final report.
@@ -44,6 +46,7 @@ argument-hint: "[plan, decision, or change to work through]"
 
 1. Read the relevant code and config first. Do not ask what you can look up.
 2. For facts that need broader exploration, dispatch a sub-agent. A running exploration is an unsettled prerequisite: only questions that depend on it wait; ask the rest now.
+3. Restate the request in one sentence, including its **scope of effect**: this instance or site-wide, one page or all pages, code or data, local or shared. If you can't state it without guessing, that is the first question.
 
 ## Phase 2: Grill (Design Tree, in Rounds)
 
@@ -54,6 +57,7 @@ Map the work as a **design tree**: every decision branches into the decisions th
 - Add clear context for each question, including why it matters and any assumptions it relies on.
 - Your recommendation should be clear, concise, and actionable, providing a specific course of action rather than a vague suggestion.
 - Word each question so "yes" accepts your recommendation.
+- State the **premise** of every question or option set ("this assumes the control applies per block, not site-wide"). Options built on a wrong reading get answered inside that reading instead of being corrected.
 - Answers reshape the tree. Recompute the frontier and ask the next round. A question that depends on another still-open question belongs to a later round.
 - When the choice is a fixed set of options, use the structured question tool if available; otherwise use the format below. Fill the tool's fields like this:
   - `label`: short option name. Mark the recommended option with a star and the word, e.g. `⭐ Soft-delete rows (RECOMMENDED)`. Use the star on that option only.
@@ -84,6 +88,7 @@ Done grilling when the frontier is empty: every branch visited, nothing silently
 - Call out surprises immediately: a deviation from the agreed plan, an unexpected pattern in the code, a new decision that surfaced mid-implementation. If it changes the agreed design, stop and ask rather than deciding silently.
 - When creating something new (file, dependency, config key, abstraction), say why it's needed and what alternative was rejected.
 - When touching something the user likely hasn't seen, explain briefly what it is and how it connects.
+- Before writing to shared data (database rows, options, settings), say so. Use throwaway records for testing, restore anything you changed, and list altered data in the wrap-up.
 
 ## Cross-Repo and Out-of-Scope Gate
 
@@ -108,5 +113,8 @@ End non-trivial work with a short summary. Scale it to the change: small changes
 - Starting edits before the user confirms on medium/large work.
 - Narrating mechanics ("now I'm opening the file") instead of reasons.
 - Silently expanding scope into another repo.
+- Answering a "how can I…?" question by building something. Explain and give options first.
+- Offering options that quietly assume one reading of the request, so the user answers inside the wrong frame.
+- Treating "yes" to a recommendation as confirmation of an interpretation you never stated.
 
-*Last Updated: 2026-10-30*
+*Last Updated: 2026-12-15*
