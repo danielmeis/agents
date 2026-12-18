@@ -15,6 +15,8 @@ When writing tickets, act as a **product manager**, not an engineer. Your job is
 
 **Do not research the cause when writing tickets.** If the cause is not already known from the conversation, surface it as something the engineer should investigate — do not go looking for it yourself. If relevant context has been provided (e.g., a known file, a known failing condition, a known comparison), include it. Do not go beyond what is already in hand.
 
+If a likely cause was already found earlier in the conversation, include it under a "Known context" heading in Background / Context. State plainly that it comes from a code read, is not reproduced or confirmed, and is for the engineer to verify. Never present it as a confirmed diagnosis, and keep any suggested fix in Implementation Notes as a direction for the engineer to decide.
+
 ---
 
 ## Output Format
@@ -31,11 +33,13 @@ Always output the final ticket inside a single fenced code block (using ```` ```
 
 ## Required Sections
 
-Every ticket must include all of the following sections. Omit a section only if it genuinely does not apply, and note why.
+Every ticket must include all of the following sections, except Implementation Notes, which is optional. Omit any other section only if it genuinely does not apply, and note why.
 
 ### Problem / Summary
 
 One to three sentences. State what is broken or missing and the impact. Plain language — non-engineers should understand this.
+
+For bugs, also state the observed vs. expected behavior, how often it occurs or is expected to occur (one-off, per request, per send), and a suggested priority (e.g. Low if there is only log noise and no user-facing impact). The engineer or triager can adjust the priority.
 
 ### Background / Context
 
@@ -58,25 +62,34 @@ Use GitHub permalinks anchored to the relevant lines:
 
 **Determining the correct tag ref for permalinks:**
 
-Tags are always preferred over branch refs — feature branches are deleted after merge, making those links dead. Follow this workflow before constructing any permalink:
+Tags are always preferred over branch refs — feature branches are deleted after merge, making those links dead. Follow this workflow before constructing any permalink.
+
+Run all git commands in the repo that contains the referenced file (the workspace has many repos), and take `{account}/{repo}` from that repo's `origin` remote (`git remote get-url origin`). "Latest tag" is per repo.
+
+To find the newest tag, use `git fetch --tags && git tag --sort=-v:refname | head -1`. Do not use `git describe --tags --abbrev=0` for this: it returns the nearest tag reachable from HEAD, which is not always the newest.
+
+**If HEAD is detached at a tag (`git branch --show-current` prints nothing):**
+1. Run `git status` to confirm the working tree is clean, and `git describe --tags --exact-match` to get the tag
+2. If that tag is the newest tag, use it for all permalinks. Do not check out or pull anything
+3. If it is not the newest tag, ask the user whether to use the checked-out tag (line numbers match the code they are looking at) or switch to the newest one
 
 **If currently on `main`:**
 1. Check for uncommitted changes with `git status`
 2. If the working tree is clean, run `git pull origin main` to ensure main is current
 3. If there are uncommitted changes, do not pull — note in the ticket that the tag ref should be verified before the engineer picks this up
-4. Run `git fetch --tags && git describe --tags --abbrev=0` to get the latest tag (e.g. `1.2.5`)
+4. Run `git fetch --tags && git tag --sort=-v:refname | head -1` to get the latest tag (e.g. `1.2.5`)
 5. Use that tag as the ref in all permalinks
 
 **If currently on a feature branch:**
 1. Run `git status` to check for uncommitted changes before doing anything
 2. If there are uncommitted changes, ask the user before proceeding:
    > "You have uncommitted changes on this branch. Would you like to stash them so I can check out main for the tag ref, or should I skip that and use the feature branch ref instead?"
-   - If stash: `git stash && git checkout main && git pull origin main && git fetch --tags && git describe --tags --abbrev=0`, then `git checkout - && git stash pop` to return
+   - If stash: `git stash && git checkout main && git pull origin main && git fetch --tags && git tag --sort=-v:refname | head -1`, then `git checkout - && git stash pop` to return
    - If skip: construct the permalink using the current feature branch ref and add a note in the ticket:
      > ⚠️ Permalink uses feature branch ref — line numbers and ref should be verified against the latest tag after merge.
 3. If the working tree is clean, ask the user before switching:
    > "To get the most accurate tag ref for permalinks, I'd like to check out main and pull. Is that okay? I'll return to your branch after."
-   - If approved: `git checkout main && git pull origin main && git fetch --tags && git describe --tags --abbrev=0`, then `git checkout -` to return
+   - If approved: `git checkout main && git pull origin main && git fetch --tags && git tag --sort=-v:refname | head -1`, then `git checkout -` to return
    - If declined: construct the permalink using the current feature branch ref and add a note in the ticket:
      > ⚠️ Permalink uses feature branch ref — line numbers and ref should be verified against the latest tag after merge.
 
@@ -123,4 +136,4 @@ Always use a tag ref, not a branch name or commit SHA — branch refs become dea
 - **Flag uncertainty explicitly.** If a criterion depends on third-party behavior, note that verification is needed.
 - **Avoid vague language.** "Works correctly" is not a criterion. "Returns results ordered by ID descending when two posts share the same timestamp" is.
 
-*Last Updated: 2026-10-05*
+*Last Updated: 2026-12-18*
