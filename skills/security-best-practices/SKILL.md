@@ -61,6 +61,7 @@ When loaded by a review (for example `code-review`) rather than for writing code
 - Registering a public (unauthenticated) route or AJAX action
 - Granting or widening roles, capabilities, or API scopes
 - Changing rate limits or throttling
+- Staying on a weaker option because the other side cannot upgrade yet. State the risk and the upgrade path, then wait.
 
 State what changes, the risk, and the safer alternative, then wait.
 
@@ -73,6 +74,7 @@ State what changes, the risk, and the safer alternative, then wait.
 - Never store auth tokens in client-accessible storage when a `httpOnly` cookie will do.
 - Never expose stack traces, internal IDs, or sensitive fields in responses.
 - Never use a wildcard CORS origin together with credentials.
+- Never resolve an incompatibility by weakening security: no downgrading to an older hash, TLS version, or cipher (SHA-1, MD5, TLS 1.0/1.1), no disabling certificate verification (`verify=False`, `--insecure`), no loosening a permission or header to make something work. Offer a way to upgrade the other side instead.
 
 ## Red Flags
 
@@ -90,6 +92,7 @@ State what changes, the risk, and the safer alternative, then wait.
 - XML, feed, or serialized input parsed with external entities enabled, or passed to `unserialize`
 - A new dependency with install scripts, a lockfile change with no matching manifest change, or a CI workflow that widens `permissions` or uses `pull_request_target`
 - User IDs, emails, or tokens sent to analytics, ad targeting, or logs
+- A fix that works by weakening security: certificate verification off, an older TLS version or hash pinned, a check or permission relaxed to make a tool or integration work
 
 ## Verification
 
@@ -103,6 +106,7 @@ Before saying the work is done:
 - [ ] No secrets in the diff (`git diff` and untracked files)
 - [ ] New dependencies were checked for advisories (`npm audit`, `composer audit`) and pinned
 - [ ] Gated content and personalized responses are not exposed through any alternate route (REST, feed, search, app API) or shared cache
+- [ ] No fix weakened a security setting to resolve an incompatibility
 - [ ] Anything under Ask First was raised with the developer
 
-*Last Updated: 2026-12-10*
+*Last Updated: 2026-12-19*
